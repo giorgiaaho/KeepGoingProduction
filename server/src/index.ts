@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import express from 'express';
-import { loadConfig, PROJECT_ROOT, type AppConfig } from './config.js';
+import { isHostedEnvironment, loadConfig, PROJECT_ROOT, type AppConfig } from './config.js';
 import { JsonFileStore } from './storage.js';
 import { createApiRouter } from './routes/api.js';
 
@@ -10,11 +10,9 @@ function isCorsOriginAllowed(origin: string, config: AppConfig): boolean {
   if (config.corsOrigins.includes('*') || config.corsOrigins.includes(normalized)) {
     return true;
   }
-  const isHostedProduction =
-    process.env.NODE_ENV === 'production' || process.env.RENDER === 'true';
   if (
     config.corsOrigins.length === 0 &&
-    isHostedProduction &&
+    isHostedEnvironment() &&
     /^https:\/\/[a-z0-9-]+\.vercel\.app$/i.test(normalized)
   ) {
     return true;
@@ -50,7 +48,7 @@ export function createApp(overrides: Partial<AppConfig> = {}): {
   app.use('/api', createApiRouter(config, store));
 
   const distDir = path.join(PROJECT_ROOT, 'dist');
-  if (process.env.NODE_ENV === 'production' && fs.existsSync(distDir)) {
+  if (isHostedEnvironment() && fs.existsSync(distDir)) {
     app.use(express.static(distDir));
     app.get(/^(?!\/api\/).*/, (_req, res) => {
       res.sendFile(path.join(distDir, 'index.html'));
@@ -65,11 +63,17 @@ const isEntrypoint =
 
 if (isEntrypoint) {
   const { app, config } = createApp();
-  app.listen(config.port, config.host, () => {
+  const server = app.listen(config.port, config.host, () => {
     const modeLabel = config.liveGeminiEnabled
       ? `optional live Gemini enabled (${config.geminiModel})`
       : 'Demo mode default (no Gemini calls)';
     console.log(`KeepGoing server listening at http://${config.host}:${config.port} — ${modeLabel}`);
     console.log(`Local JSON data file: ${config.dataFile}`);
   });
+
+  const shutdown = () => {
+    server.close(() => process.exit(0));
+  };
+  process.on('SIGTERM', shutdown);
+  process.on('SIGINT', shutdown);
 }
