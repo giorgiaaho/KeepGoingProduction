@@ -1,0 +1,15 @@
+node_modules/
+dist/
+dist-server/
+.env
+.env.local
+.env.*
+!.env.example
+data/
+*.log
+*.tmp
+*.pem
+*.key
+*.p12
+.DS_Store
+**/.DS_Store

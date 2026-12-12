@@ -1,0 +1,737 @@
+import crypto from 'node:crypto';
+import express, { type NextFunction, type Request, type Response } from 'express';
+import multer from 'multer';
+import type { AppConfig } from '../config.js';
+import type { JsonFileStore } from '../storage.js';
+import { DEMO_MEAL_SCENARIOS, DemoFeedbackAdapter } from '../adapters/demoAdapter.js';
+import { GeminiFeedbackAdapter } from '../adapters/geminiAdapter.js';
+import type {
+  ActionCategory,
+  CheckInRecord,
+  DraftGuidanceResponse,
+  FeedbackSource,
+  GoalPlanSnapshot,
+  GoalPlanVersion,
+  NextActionRecord,
+  ReviewType,
+  SavedReview,
+} from '../types.js';
+import {
+  buildActionPreviews,
+  buildCoachIntro,
+  buildEveningCheckInMessage,
+  getLocalDateString,
+  resolveEffectiveTone,
+} from '../tone.js';
+import {
+  ValidationError,
+  cleanText,
+  requireNonEmptyText,
+  validateActionOutcome,
+  validateDailyOverride,
+  validateDefaultTone,
+  validateGoalPayload,
+  validateHelpfulnessRating,
+  validateMotivationRating,
+  validateMovementOutcome,
+  validatePainStatus,
+  validateStructuredGuidance,
+  validateUploadedMealPhoto,
+} from '../validation.js';
+
+export function createApiRouter(config: AppConfig, store: JsonFileStore): express.Router {
+  const router = express.Router();
+  const demoAdapter = new DemoFeedbackAdapter();
+  const geminiAdapter = config.liveGeminiEnabled
+    ? new GeminiFeedbackAdapter(config.geminiApiKey, config.geminiModel, config.requestTimeoutMs)
+    : null;
+
+  const upload = multer({
+    storage: multer.memoryStorage(),
+    limits: {
+      fileSize: config.maxUploadBytes + 1024 * 1024, // allow handler to emit clear 5 MB message
+      files: 1,
+    },
+  });
+
+  function resolveProviderMode(requestedLive: boolean): {
+    useLive: boolean;
+    warning?: string;
+  } {
+    if (!requestedLive) {
+      return { useLive: false };
+    }
+    if (!config.liveGeminiEnabled || !geminiAdapter) {
+      return {
+        useLive: false,
+        warning:
+          'Live Gemini is disabled (no verified key/live setting configured on this server). Continuing in Demo mode.',
+      };
+    }
+    return { useLive: true };
+  }
+
+  function currentSnapshot(goal: GoalPlanVersion): GoalPlanSnapshot {
+    return {
+      versionId: goal.id,
+      versionNumber: goal.versionNumber,
+      goalText: goal.goalText,
+      trainerInstructions: goal.trainerInstructions,
+      isExample: goal.isExample,
+    };
+  }
+
+  router.get('/health', (_req, res) => {
+    res.json({
+      ok: true,
+      mode: config.liveGeminiEnabled ? 'live_optional_available' : 'demo_only',
+      liveGeminiEnabled: config.liveGeminiEnabled,
+      geminiApiKeyConfigured: config.geminiApiKeyConfigured,
+      geminiModel: config.liveGeminiEnabled ? config.geminiModel : null,
+      localTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      localDate: getLocalDateString(),
+      maxUploadBytes: config.maxUploadBytes,
+      dataFile: config.dataFile,
+    });
+  });
+
+  router.get('/state', async (req, res, next) => {
+    try {
+      const data = await store.read();
+      const dateParam = typeof req.query.localDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.localDate)
+        ? req.query.localDate
+        : getLocalDateString();
+      const currentGoal = data.goalVersions[data.goalVersions.length - 1];
+      const toneState = resolveEffectiveTone(data.coachSettings, dateParam);
+
+      res.json({
+        ...data,
+        localDate: dateParam,
+        currentGoal,
+        ...toneState,
+        demoScenarios: DEMO_MEAL_SCENARIOS.map((s) => ({
+          id: s.id,
+          label: s.label,
+          mealDescription: s.mealDescription,
+          defaultConfirmedFoods: s.defaultConfirmedFoods,
+        })),
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/goal', async (req, res, next) => {
+    try {
+      const payload = validateGoalPayload(req.body ?? {});
+      const now = new Date();
+      const localDate = getLocalDateString(now);
+
+      const updated = await store.update((current) => {
+        const nextVersionNumber =
+          (current.goalVersions[current.goalVersions.length - 1]?.versionNumber ?? 0) + 1;
+        const nextGoal: GoalPlanVersion = {
+          id: crypto.randomUUID(),
+          versionNumber: nextVersionNumber,
+          createdAt: now.toISOString(),
+          localDate,
+          ...payload,
+          isExample: false,
+        };
+        current.goalVersions.push(nextGoal);
+        return current;
+      });
+
+      res.status(201).json({
+        currentGoal: updated.goalVersions[updated.goalVersions.length - 1],
+        goalVersions: updated.goalVersions,
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/coach-tone', async (req, res, next) => {
+    try {
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const localDate =
+        typeof body.localDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.localDate)
+          ? body.localDate
+          : getLocalDateString();
+
+      const updated = await store.update((current) => {
+        if (body.defaultTone !== undefined) {
+          current.coachSettings.defaultTone = validateDefaultTone(body.defaultTone);
+        }
+        if (body.dailyOverride !== undefined) {
+          const choice = validateDailyOverride(body.dailyOverride);
+          current.coachSettings.dailyOverride =
+            choice === 'use_default' ? null : { choice, localDate };
+        }
+        return current;
+      });
+
+      const toneState = resolveEffectiveTone(updated.coachSettings, localDate);
+      res.json({
+        coachSettings: updated.coachSettings,
+        localDate,
+        ...toneState,
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/reviews/meal', upload.single('photo'), async (req, res, next) => {
+    try {
+      validateUploadedMealPhoto(req.file, config.maxUploadBytes);
+
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const mealDescription = cleanText(
+        body.mealDescription ?? '',
+        'Meal description',
+        config.maxInputChars
+      );
+      const demoScenarioId = cleanText(body.demoScenarioId ?? '', 'Demo scenario', 80) || undefined;
+      const mealTiming =
+        body.mealTiming === 'planned_meal' ? 'planned_meal' : 'already_eaten';
+      const allowedSlots = new Set(['breakfast', 'lunch', 'dinner', 'snacks', 'tea_time']);
+      const rawSlot = cleanText(body.mealSlot ?? '', 'Meal slot', 30);
+      const mealSlotLabels: Record<string, string> = {
+        breakfast: 'Breakfast',
+        lunch: 'Lunch',
+        dinner: 'Dinner',
+        snacks: 'Snacks',
+        tea_time: 'Tea time',
+      };
+      const mealSlot = allowedSlots.has(rawSlot) ? mealSlotLabels[rawSlot] : undefined;
+
+      let confirmedFoods: string[] = [];
+      if (Array.isArray(body.confirmedFoods)) {
+        confirmedFoods = body.confirmedFoods
+          .filter((item): item is string => typeof item === 'string')
+          .map((item) => item.trim())
+          .filter(Boolean)
+          .slice(0, 12);
+      } else if (typeof body.confirmedFoods === 'string' && body.confirmedFoods.trim()) {
+        confirmedFoods = body.confirmedFoods
+          .split(',')
+          .map((item) => item.trim())
+          .filter(Boolean)
+          .slice(0, 12);
+      }
+
+      if (!mealDescription && !demoScenarioId && !req.file && confirmedFoods.length === 0) {
+        throw new ValidationError(
+          'Enter a brief meal description, choose a Demo scenario, or attach one JPEG/PNG photo.'
+        );
+      }
+
+      const requestedLive =
+        body.useLiveGemini === true || body.useLiveGemini === 'true';
+
+      const storeState = await store.read();
+      const currentGoal = storeState.goalVersions[storeState.goalVersions.length - 1];
+      const snapshot = currentSnapshot(currentGoal);
+      const localDate =
+        typeof body.localDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.localDate)
+          ? body.localDate
+          : getLocalDateString();
+      const toneState = resolveEffectiveTone(storeState.coachSettings, localDate);
+
+      const { useLive, warning } = resolveProviderMode(requestedLive);
+      if (requestedLive && !useLive) {
+        throw new ValidationError(
+          warning || 'Live Gemini is not configured on this server. Run in Demo mode instead.',
+          400
+        );
+      }
+
+      const provider = useLive && geminiAdapter ? geminiAdapter : demoAdapter;
+      const output = await provider.reviewMeal({
+        mealDescription,
+        confirmedFoods,
+        mealTiming,
+        mealSlot,
+        demoScenarioId,
+        photoProvided: Boolean(req.file),
+        photoBuffer: req.file?.buffer,
+        photoMimeType: req.file?.mimetype as 'image/jpeg' | 'image/png' | undefined,
+        goalPlan: snapshot,
+      });
+
+      const coachIntro = buildCoachIntro(toneState.effectiveTone, {
+        painSafetyTriggered: false,
+        reviewType: 'meal',
+      });
+      const tonePreviews = buildActionPreviews(output.guidance.suggestedNextAction, false);
+      const scenarioLabel = DEMO_MEAL_SCENARIOS.find((s) => s.id === demoScenarioId)?.label;
+      const baseSummary =
+        mealDescription ||
+        (confirmedFoods.length > 0 ? confirmedFoods.join(', ') : '') ||
+        scenarioLabel ||
+        'Uploaded meal photo (no text description)';
+      const inputSummary = mealSlot ? `[${mealSlot}] ${baseSummary}` : baseSummary;
+
+      const response: DraftGuidanceResponse = {
+        reviewType: 'meal',
+        source: output.source,
+        model: output.model,
+        localDate,
+        effectiveTone: toneState.effectiveTone,
+        toneOverrideUsed: toneState.toneOverrideUsed,
+        coachIntro,
+        tonePreviews,
+        goalPlanSnapshot: snapshot,
+        guidance: output.guidance,
+        inputSummary,
+        photoProvided: Boolean(req.file),
+        photoNote: req.file
+          ? `Photo received (${req.file.mimetype}, ${Math.round(req.file.size / 1024)} KB) for this request only and discarded immediately.`
+          : undefined,
+      };
+
+      res.json(response);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/reviews/exercise', async (req, res, next) => {
+    try {
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const painStatus = validatePainStatus(body.painStatus);
+      const painNote = cleanText(body.painNote ?? '', 'Pain or discomfort note', 600);
+      const exerciseRoutine = cleanText(
+        body.exerciseRoutine ?? '',
+        'Exercise routine',
+        config.maxInputChars
+      );
+      const trainerCues = cleanText(body.trainerCues ?? '', 'Trainer cues', config.maxInputChars);
+      const scheduleNotes = cleanText(body.scheduleNotes ?? '', 'Schedule notes', 600);
+
+      if (painStatus === 'none' && !exerciseRoutine) {
+        throw new ValidationError(
+          'Enter your existing exercise routine or select a pain/discomfort status.'
+        );
+      }
+
+      const requestedLive =
+        body.useLiveGemini === true || body.useLiveGemini === 'true';
+
+      const storeState = await store.read();
+      const currentGoal = storeState.goalVersions[storeState.goalVersions.length - 1];
+      const snapshot = currentSnapshot(currentGoal);
+      const localDate =
+        typeof body.localDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.localDate)
+          ? body.localDate
+          : getLocalDateString();
+      const toneState = resolveEffectiveTone(storeState.coachSettings, localDate);
+
+      const { useLive, warning } = resolveProviderMode(requestedLive);
+      if (requestedLive && !useLive && painStatus === 'none') {
+        throw new ValidationError(
+          warning || 'Live Gemini is not configured on this server. Run in Demo mode instead.',
+          400
+        );
+      }
+
+      // Pain gate is enforced in both adapters before any model call.
+      const provider =
+        painStatus !== 'none'
+          ? demoAdapter
+          : useLive && geminiAdapter
+            ? geminiAdapter
+            : demoAdapter;
+
+      const output = await provider.reviewExercisePlan({
+        exerciseRoutine: exerciseRoutine || currentGoal.exerciseRoutine,
+        trainerCues: trainerCues || currentGoal.trainerCues,
+        scheduleNotes,
+        painStatus,
+        painNote,
+        goalPlan: snapshot,
+      });
+
+      const painTriggered = output.guidance.painSafetyTriggered;
+      const coachIntro = buildCoachIntro(toneState.effectiveTone, {
+        painSafetyTriggered: painTriggered,
+        reviewType: 'exercise_plan',
+      });
+      const tonePreviews = buildActionPreviews(
+        output.guidance.suggestedNextAction,
+        painTriggered
+      );
+
+      const response: DraftGuidanceResponse = {
+        reviewType: 'exercise_plan',
+        source: output.source,
+        model: output.model,
+        localDate,
+        effectiveTone: toneState.effectiveTone,
+        toneOverrideUsed: toneState.toneOverrideUsed,
+        coachIntro,
+        tonePreviews,
+        goalPlanSnapshot: snapshot,
+        guidance: output.guidance,
+        inputSummary: painTriggered
+          ? `Pain/discomfort check (${painStatus}): ${painNote || 'flagged before movement coaching'}`
+          : exerciseRoutine || currentGoal.exerciseRoutine,
+        photoProvided: false,
+      };
+
+      res.json(response);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/reviews/commit', async (req, res, next) => {
+    try {
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const reviewType = body.reviewType === 'meal' || body.reviewType === 'exercise_plan'
+        ? (body.reviewType as ReviewType)
+        : null;
+      if (!reviewType) {
+        throw new ValidationError('Invalid reviewType.');
+      }
+
+      const source: FeedbackSource = body.source === 'gemini' ? 'gemini' : 'demo_template';
+      const model = typeof body.model === 'string' && body.model.trim() ? body.model.trim() : null;
+      const inputSummary = requireNonEmptyText(body.inputSummary, 'Input summary', 600);
+      const selectedActionText = requireNonEmptyText(body.selectedActionText, 'Next action', 320);
+      const coachIntro = requireNonEmptyText(body.coachIntro, 'Coach intro', 500);
+      const effectiveTone = validateDefaultTone(body.effectiveTone);
+      const toneOverrideUsed = validateDailyOverride(body.toneOverrideUsed ?? 'use_default');
+      const guidance = validateStructuredGuidance(body.guidance);
+      const helpfulnessRating = validateHelpfulnessRating(body.helpfulnessRating);
+
+      const now = new Date();
+      const localDate =
+        typeof body.localDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.localDate)
+          ? body.localDate
+          : getLocalDateString(now);
+
+      const category: ActionCategory = reviewType === 'meal' ? 'meal' : 'movement';
+      const reviewId = crypto.randomUUID();
+      const actionId = crypto.randomUUID();
+
+      let savedReview!: SavedReview;
+      let savedAction!: NextActionRecord;
+
+      await store.update((current) => {
+        const snapshotInput = (body.goalPlanSnapshot ?? {}) as Partial<GoalPlanSnapshot>;
+        const fallbackGoal = current.goalVersions[current.goalVersions.length - 1];
+        const snapshot: GoalPlanSnapshot = {
+          versionId:
+            typeof snapshotInput.versionId === 'string' ? snapshotInput.versionId : fallbackGoal.id,
+          versionNumber:
+            typeof snapshotInput.versionNumber === 'number'
+              ? snapshotInput.versionNumber
+              : fallbackGoal.versionNumber,
+          goalText:
+            typeof snapshotInput.goalText === 'string'
+              ? snapshotInput.goalText
+              : fallbackGoal.goalText,
+          trainerInstructions:
+            typeof snapshotInput.trainerInstructions === 'string'
+              ? snapshotInput.trainerInstructions
+              : fallbackGoal.trainerInstructions,
+          isExample:
+            typeof snapshotInput.isExample === 'boolean'
+              ? snapshotInput.isExample
+              : fallbackGoal.isExample,
+        };
+
+        savedAction = {
+          id: actionId,
+          createdAt: now.toISOString(),
+          localDate,
+          category,
+          text: selectedActionText,
+          outcome: 'not_recorded',
+          reviewId,
+          source,
+          goalPlanVersionId: snapshot.versionId,
+        };
+
+        savedReview = {
+          id: reviewId,
+          createdAt: now.toISOString(),
+          localDate,
+          reviewType,
+          inputSummary,
+          photoProvided: Boolean(body.photoProvided),
+          photoNote: typeof body.photoNote === 'string' ? body.photoNote : undefined,
+          source,
+          model,
+          goalPlanSnapshot: snapshot,
+          effectiveTone,
+          toneOverrideUsed,
+          coachIntro,
+          guidance,
+          selectedActionId: actionId,
+          helpfulnessRating,
+        };
+
+        current.actions.push(savedAction);
+        current.reviews.push(savedReview);
+        return current;
+      });
+
+      res.status(201).json({ review: savedReview, action: savedAction });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.patch('/reviews/:id/helpfulness', async (req, res, next) => {
+    try {
+      const rating = validateHelpfulnessRating(req.body?.helpfulnessRating);
+      let updatedReview: SavedReview | undefined;
+
+      await store.update((current) => {
+        const target = current.reviews.find((r) => r.id === req.params.id);
+        if (!target) {
+          throw new ValidationError('Review not found.', 404);
+        }
+        target.helpfulnessRating = rating;
+        updatedReview = target;
+        return current;
+      });
+
+      res.json({ review: updatedReview });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.patch('/actions/:id', async (req, res, next) => {
+    try {
+      const outcome =
+        req.body?.outcome !== undefined ? validateActionOutcome(req.body.outcome) : undefined;
+      const text =
+        req.body?.text !== undefined ? requireNonEmptyText(req.body.text, 'Action text', 320) : undefined;
+
+      let updatedAction: NextActionRecord | undefined;
+      await store.update((current) => {
+        const target = current.actions.find((a) => a.id === req.params.id);
+        if (!target) {
+          throw new ValidationError('Action not found.', 404);
+        }
+        if (outcome !== undefined) {
+          target.outcome = outcome;
+        }
+        if (text !== undefined) {
+          target.text = text;
+        }
+        updatedAction = target;
+        return current;
+      });
+
+      res.json({ action: updatedAction });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/checkins', async (req, res, next) => {
+    try {
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const movementOutcome = validateMovementOutcome(body.movementOutcome);
+      const motivationRating = validateMotivationRating(body.motivationRating);
+      const eveningNote = cleanText(body.eveningNote ?? '', 'Evening note', 600);
+      const now = new Date();
+      const localDate =
+        typeof body.localDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.localDate)
+          ? body.localDate
+          : getLocalDateString(now);
+
+      let savedCheckIn!: CheckInRecord;
+      await store.update((current) => {
+        const toneState = resolveEffectiveTone(current.coachSettings, localDate);
+        const coachMessage = buildEveningCheckInMessage(
+          toneState.effectiveTone,
+          movementOutcome
+        );
+
+        const existingIndex = current.checkIns.findIndex(
+          (c) => c.localDate === localDate && !c.isDemoSample
+        );
+
+        const record: CheckInRecord = {
+          id: existingIndex >= 0 ? current.checkIns[existingIndex].id : crypto.randomUUID(),
+          createdAt: now.toISOString(),
+          localDate,
+          movementOutcome,
+          motivationRating,
+          motivationRecordedBeforeFeedback: true,
+          eveningNote,
+          eveningCoachMessage: coachMessage,
+          effectiveTone: toneState.effectiveTone,
+        };
+
+        if (existingIndex >= 0) {
+          current.checkIns[existingIndex] = record;
+        } else {
+          current.checkIns.push(record);
+        }
+        savedCheckIn = record;
+        return current;
+      });
+
+      res.status(201).json({ checkIn: savedCheckIn });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.delete('/records/:kind/:id', async (req, res, next) => {
+    try {
+      const { kind, id } = req.params;
+      if (!['review', 'action', 'checkin'].includes(kind)) {
+        throw new ValidationError('Invalid record kind.');
+      }
+
+      await store.update((current) => {
+        if (kind === 'review') {
+          current.reviews = current.reviews.filter((r) => r.id !== id);
+        } else if (kind === 'action') {
+          current.actions = current.actions.filter((a) => a.id !== id);
+          for (const rev of current.reviews) {
+            if (rev.selectedActionId === id) {
+              rev.selectedActionId = null;
+            }
+          }
+        } else if (kind === 'checkin') {
+          current.checkIns = current.checkIns.filter((c) => c.id !== id);
+        }
+        return current;
+      });
+
+      res.json({ deleted: true, kind, id });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/demo-samples', async (req, res, next) => {
+    try {
+      const action = req.body?.action === 'clear' ? 'clear' : 'load';
+      const now = new Date();
+      const today = getLocalDateString(now);
+      const yesterdayDate = new Date(now.getTime() - 86400000);
+      const yesterday = getLocalDateString(yesterdayDate);
+
+      const updated = await store.update((current) => {
+        // Always replace any previous opt-in demo samples cleanly without touching user's real records.
+        current.reviews = current.reviews.filter((r) => !r.isDemoSample);
+        current.actions = current.actions.filter((a) => !a.isDemoSample);
+        current.checkIns = current.checkIns.filter((c) => !c.isDemoSample);
+
+        if (action === 'clear') {
+          return current;
+        }
+
+        const goal = current.goalVersions[0];
+        const snapshot = currentSnapshot(goal);
+        const sampleActionId = crypto.randomUUID();
+        const sampleReviewId = crypto.randomUUID();
+
+        current.actions.push({
+          id: sampleActionId,
+          createdAt: yesterdayDate.toISOString(),
+          localDate: yesterday,
+          category: 'meal',
+          text: '[Demo sample] Add one vegetable side to dinner.',
+          outcome: 'done',
+          reviewId: sampleReviewId,
+          source: 'demo_template',
+          goalPlanVersionId: goal.id,
+          isDemoSample: true,
+        });
+
+        current.reviews.push({
+          id: sampleReviewId,
+          createdAt: yesterdayDate.toISOString(),
+          localDate: yesterday,
+          reviewType: 'meal',
+          inputSummary: '[Demo sample] Chicken rice bowl with greens',
+          photoProvided: false,
+          source: 'demo_template',
+          model: null,
+          goalPlanSnapshot: snapshot,
+          effectiveTone: 'balanced',
+          toneOverrideUsed: 'use_default',
+          coachIntro: '[Demo sample] Opt-in sample record kept separate from your personal entries.',
+          guidance: {
+            observedFoods: ['Chicken', 'Rice', 'Greens'],
+            clarificationQuestions: [],
+            fitsGoal: ['[Demo sample] Balanced meal structure supporting routine consistency.'],
+            uncertainties: ['[Demo sample] No calorie or gram inference.'],
+            suggestedNextAction: '[Demo sample] Add one vegetable side to dinner.',
+            requiresProfessionalFollowUp: false,
+            painSafetyTriggered: false,
+          },
+          selectedActionId: sampleActionId,
+          helpfulnessRating: 'helpful',
+          isDemoSample: true,
+        });
+
+        current.checkIns.push({
+          id: crypto.randomUUID(),
+          createdAt: yesterdayDate.toISOString(),
+          localDate: yesterday,
+          movementOutcome: 'planned_rest',
+          motivationRating: 4,
+          motivationRecordedBeforeFeedback: true,
+          eveningNote: '[Demo sample] Planned recovery day.',
+          eveningCoachMessage: buildEveningCheckInMessage('balanced', 'planned_rest'),
+          effectiveTone: 'balanced',
+          isDemoSample: true,
+        });
+
+        // Also keep today separate so user sees gaps honestly.
+        void today;
+        return current;
+      });
+
+      res.json({ ok: true, action, store: updated });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/reset', async (req, res, next) => {
+    try {
+      if (req.body?.confirmReset !== 'RESET_LOCAL_DATA') {
+        throw new ValidationError(
+          'Reset requires explicit confirmation (confirmReset: "RESET_LOCAL_DATA").'
+        );
+      }
+      const fresh = await store.reset();
+      res.json({ reset: true, store: fresh });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    if (err instanceof multer.MulterError) {
+      if (err.code === 'LIMIT_FILE_SIZE') {
+        res.status(400).json({ error: 'Uploaded photo is too large (max 5 MB).' });
+        return;
+      }
+      res.status(400).json({ error: `Upload error: ${err.message}` });
+      return;
+    }
+    if (err instanceof ValidationError) {
+      res.status(err.statusCode).json({ error: err.message });
+      return;
+    }
+    const message = err instanceof Error ? err.message : 'Unexpected server error.';
+    res.status(500).json({ error: message });
+  });
+
+  return router;
+}

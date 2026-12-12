@@ -1,0 +1,200 @@
+import type {
+  ActionOutcome,
+  AppStateResponse,
+  CoachDailyOverrideChoice,
+  CoachDefaultTone,
+  DraftGuidanceResponse,
+  HealthStatus,
+  HelpfulnessRating,
+  MovementOutcome,
+  PainStatus,
+} from './types';
+
+async function parseJson<T>(res: Response): Promise<T> {
+  const data = (await res.json().catch(() => ({}))) as T & { error?: string };
+  if (!res.ok) {
+    throw new Error(data.error || `Request failed (${res.status})`);
+  }
+  return data;
+}
+
+export function getBrowserLocalDate(date: Date = new Date()): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export async function fetchHealth(): Promise<HealthStatus> {
+  const res = await fetch('/api/health');
+  return parseJson<HealthStatus>(res);
+}
+
+export async function fetchAppState(localDate = getBrowserLocalDate()): Promise<AppStateResponse> {
+  const res = await fetch(`/api/state?localDate=${encodeURIComponent(localDate)}`);
+  return parseJson<AppStateResponse>(res);
+}
+
+export async function saveGoalPlan(payload: {
+  goalText: string;
+  trainerInstructions: string;
+  exerciseRoutine: string;
+  trainerCues: string;
+}) {
+  const res = await fetch('/api/goal', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return parseJson(res);
+}
+
+export async function saveCoachTone(payload: {
+  defaultTone?: CoachDefaultTone;
+  dailyOverride?: CoachDailyOverrideChoice;
+  localDate?: string;
+}) {
+  const res = await fetch('/api/coach-tone', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      ...payload,
+      localDate: payload.localDate || getBrowserLocalDate(),
+    }),
+  });
+  return parseJson(res);
+}
+
+export async function requestMealReview(payload: {
+  mealDescription: string;
+  confirmedFoods: string;
+  mealTiming: 'already_eaten' | 'planned_meal';
+  mealSlot: string;
+  demoScenarioId: string;
+  photo: File | null;
+  useLiveGemini: boolean;
+}): Promise<DraftGuidanceResponse> {
+  const form = new FormData();
+  form.append('mealDescription', payload.mealDescription);
+  form.append('confirmedFoods', payload.confirmedFoods);
+  form.append('mealTiming', payload.mealTiming);
+  form.append('mealSlot', payload.mealSlot);
+  form.append('demoScenarioId', payload.demoScenarioId);
+  form.append('useLiveGemini', String(payload.useLiveGemini));
+  form.append('localDate', getBrowserLocalDate());
+  if (payload.photo) {
+    form.append('photo', payload.photo);
+  }
+
+  const res = await fetch('/api/reviews/meal', {
+    method: 'POST',
+    body: form,
+  });
+  return parseJson<DraftGuidanceResponse>(res);
+}
+
+export async function requestExerciseReview(payload: {
+  exerciseRoutine: string;
+  trainerCues: string;
+  scheduleNotes: string;
+  painStatus: PainStatus;
+  painNote: string;
+  useLiveGemini: boolean;
+}): Promise<DraftGuidanceResponse> {
+  const res = await fetch('/api/reviews/exercise', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      ...payload,
+      localDate: getBrowserLocalDate(),
+    }),
+  });
+  return parseJson<DraftGuidanceResponse>(res);
+}
+
+export async function commitReviewAndAction(payload: {
+  draft: DraftGuidanceResponse;
+  selectedActionText: string;
+  helpfulnessRating: HelpfulnessRating;
+}) {
+  const res = await fetch('/api/reviews/commit', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      reviewType: payload.draft.reviewType,
+      source: payload.draft.source,
+      model: payload.draft.model,
+      localDate: payload.draft.localDate,
+      effectiveTone: payload.draft.effectiveTone,
+      toneOverrideUsed: payload.draft.toneOverrideUsed,
+      coachIntro: payload.draft.coachIntro,
+      goalPlanSnapshot: payload.draft.goalPlanSnapshot,
+      guidance: payload.draft.guidance,
+      inputSummary: payload.draft.inputSummary,
+      photoProvided: payload.draft.photoProvided,
+      photoNote: payload.draft.photoNote,
+      selectedActionText: payload.selectedActionText,
+      helpfulnessRating: payload.helpfulnessRating,
+    }),
+  });
+  return parseJson(res);
+}
+
+export async function updateActionOutcome(id: string, outcome: ActionOutcome) {
+  const res = await fetch(`/api/actions/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ outcome }),
+  });
+  return parseJson(res);
+}
+
+export async function updateReviewHelpfulness(id: string, helpfulnessRating: HelpfulnessRating) {
+  const res = await fetch(`/api/reviews/${encodeURIComponent(id)}/helpfulness`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ helpfulnessRating }),
+  });
+  return parseJson(res);
+}
+
+export async function saveEveningCheckIn(payload: {
+  movementOutcome: MovementOutcome;
+  motivationRating: 1 | 2 | 3 | 4 | 5 | null;
+  eveningNote: string;
+}) {
+  const res = await fetch('/api/checkins', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      ...payload,
+      localDate: getBrowserLocalDate(),
+    }),
+  });
+  return parseJson<{ checkIn: { eveningCoachMessage: string } }>(res);
+}
+
+export async function deleteRecord(kind: 'review' | 'action' | 'checkin', id: string) {
+  const res = await fetch(`/api/records/${kind}/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  });
+  return parseJson(res);
+}
+
+export async function toggleDemoSamples(action: 'load' | 'clear') {
+  const res = await fetch('/api/demo-samples', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action }),
+  });
+  return parseJson(res);
+}
+
+export async function resetLocalData() {
+  const res = await fetch('/api/reset', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ confirmReset: 'RESET_LOCAL_DATA' }),
+  });
+  return parseJson(res);
+}

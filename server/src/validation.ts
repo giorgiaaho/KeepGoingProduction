@@ -1,0 +1,221 @@
+import type {
+  ActionOutcome,
+  CoachDailyOverrideChoice,
+  CoachDefaultTone,
+  HelpfulnessRating,
+  MovementOutcome,
+  StructuredGuidance,
+} from './types.js';
+
+export type PainStatus = 'none' | 'new_or_worsening_pain' | 'uncertain';
+
+export class ValidationError extends Error {
+  readonly statusCode: number;
+  constructor(message: string, statusCode = 400) {
+    super(message);
+    this.name = 'ValidationError';
+    this.statusCode = statusCode;
+  }
+}
+
+export function cleanText(value: unknown, fieldName: string, maxLength = 1500): string {
+  if (typeof value !== 'string') {
+    throw new ValidationError(`${fieldName} must be text.`);
+  }
+  const trimmed = value.trim();
+  if (trimmed.length > maxLength) {
+    throw new ValidationError(`${fieldName} must be ${maxLength} characters or fewer.`);
+  }
+  return trimmed;
+}
+
+export function requireNonEmptyText(value: unknown, fieldName: string, maxLength = 1500): string {
+  const cleaned = cleanText(value, fieldName, maxLength);
+  if (!cleaned) {
+    throw new ValidationError(`${fieldName} is required.`);
+  }
+  return cleaned;
+}
+
+export function validateGoalPayload(body: Record<string, unknown>): {
+  goalText: string;
+  trainerInstructions: string;
+  exerciseRoutine: string;
+  trainerCues: string;
+} {
+  return {
+    goalText: requireNonEmptyText(body.goalText, 'Goal', 500),
+    trainerInstructions: cleanText(body.trainerInstructions ?? '', 'Trainer instructions', 1500),
+    exerciseRoutine: cleanText(body.exerciseRoutine ?? '', 'Exercise routine', 1500),
+    trainerCues: cleanText(body.trainerCues ?? '', 'Trainer cues', 1500),
+  };
+}
+
+export function validateDefaultTone(value: unknown): CoachDefaultTone {
+  if (value === 'balanced' || value === 'tough_coach' || value === 'supportive_bestie') {
+    return value;
+  }
+  throw new ValidationError('Invalid coach default tone.');
+}
+
+export function validateDailyOverride(value: unknown): CoachDailyOverrideChoice {
+  if (
+    value === 'use_default' ||
+    value === 'balanced' ||
+    value === 'tough_coach' ||
+    value === 'supportive_bestie' ||
+    value === 'give_push' ||
+    value === 'be_gentle'
+  ) {
+    return value;
+  }
+  throw new ValidationError('Invalid daily tone override.');
+}
+
+export function validatePainStatus(value: unknown): PainStatus {
+  if (value === 'none' || value === 'new_or_worsening_pain' || value === 'uncertain') {
+    return value;
+  }
+  throw new ValidationError('Please answer the pain or discomfort question.');
+}
+
+export function validateActionOutcome(value: unknown): ActionOutcome {
+  if (value === 'done' || value === 'not_today' || value === 'not_recorded') {
+    return value;
+  }
+  throw new ValidationError('Invalid action outcome.');
+}
+
+export function validateMovementOutcome(value: unknown): MovementOutcome {
+  const allowed: MovementOutcome[] = [
+    'workout',
+    'planned_rest',
+    'agreed_alternative',
+    'discomfort_pause',
+    'not_completed',
+    'not_recorded',
+  ];
+  if (typeof value === 'string' && (allowed as string[]).includes(value)) {
+    return value as MovementOutcome;
+  }
+  throw new ValidationError('Invalid movement outcome.');
+}
+
+export function validateMotivationRating(value: unknown): 1 | 2 | 3 | 4 | 5 | null {
+  if (value === null || value === undefined || value === '') {
+    return null;
+  }
+  const num = typeof value === 'number' ? value : Number(value);
+  if (Number.isInteger(num) && num >= 1 && num <= 5) {
+    return num as 1 | 2 | 3 | 4 | 5;
+  }
+  throw new ValidationError('Motivation rating must be an integer from 1 to 5, or left blank.');
+}
+
+export function validateHelpfulnessRating(value: unknown): HelpfulnessRating {
+  if (value === null || value === undefined) {
+    return null;
+  }
+  if (value === 'helpful' || value === 'not_helpful') {
+    return value;
+  }
+  throw new ValidationError('Invalid helpfulness rating.');
+}
+
+export function validateUploadedMealPhoto(file: Express.Multer.File | undefined, maxBytes: number): void {
+  if (!file) {
+    return;
+  }
+  const lowerName = (file.originalname || '').toLowerCase();
+  const mime = (file.mimetype || '').toLowerCase();
+
+  if (
+    mime === 'image/heic' ||
+    mime === 'image/heif' ||
+    lowerName.endsWith('.heic') ||
+    lowerName.endsWith('.heif')
+  ) {
+    throw new ValidationError(
+      'HEIC/HEIF photos cannot be uploaded directly. On macOS, open the photo in Preview -> File -> Export... and save as JPEG or PNG. On iPhone, share or export as JPEG ("Most Compatible") first.'
+    );
+  }
+
+  if (mime !== 'image/jpeg' && mime !== 'image/png') {
+    throw new ValidationError(
+      `Unsupported file format (${file.mimetype || 'unknown'}). Please upload one JPEG (.jpg/.jpeg) or PNG (.png) photo.`
+    );
+  }
+
+  if (file.size > maxBytes) {
+    const mb = (maxBytes / (1024 * 1024)).toFixed(0);
+    throw new ValidationError(`Photo exceeds the ${mb} MB upload limit. Please use a smaller JPEG or PNG.`);
+  }
+}
+
+export function buildPainGateGuidance(painStatus: Exclude<PainStatus, 'none'>, painNote: string): StructuredGuidance {
+  const detail = painNote
+    ? `You noted: "${painNote}".`
+    : 'You reported new/worsening pain or uncertainty about discomfort.';
+
+  return {
+    clarificationQuestions: [],
+    fitsGoal: [
+      'Pausing and checking in before continuing keeps your routine sustainable and avoids pushing through warning signs.',
+    ],
+    uncertainties: [
+      detail,
+      painStatus === 'new_or_worsening_pain'
+        ? 'Automated exercise technique advice is suppressed when new or worsening pain is flagged.'
+        : 'Automated exercise technique advice is suppressed when you are unsure whether discomfort is safe.',
+      'KeepGoing cannot assess injury cause, posture safety, or medical suitability.',
+    ],
+    suggestedNextAction:
+      'Pause the irritating movement, write down when and where the discomfort occurred, and check in with your trainer, physiotherapist, or healthcare professional before resuming.',
+    requiresProfessionalFollowUp: true,
+    painSafetyTriggered: true,
+  };
+}
+
+function sanitizeStringArray(input: unknown, maxItems: number, maxItemChars = 280): string[] {
+  if (!Array.isArray(input)) {
+    return [];
+  }
+  return input
+    .filter((item): item is string => typeof item === 'string')
+    .map((item) => item.trim().slice(0, maxItemChars))
+    .filter((item) => item.length > 0)
+    .slice(0, maxItems);
+}
+
+export function validateStructuredGuidance(raw: unknown): StructuredGuidance {
+  if (!raw || typeof raw !== 'object') {
+    throw new ValidationError('Provider returned invalid structured guidance.', 502);
+  }
+  const obj = raw as Record<string, unknown>;
+  const suggestedNextAction =
+    typeof obj.suggestedNextAction === 'string' ? obj.suggestedNextAction.trim().slice(0, 320) : '';
+
+  if (!suggestedNextAction) {
+    throw new ValidationError('Structured guidance is missing a next action.', 502);
+  }
+
+  const fitsGoal = sanitizeStringArray(obj.fitsGoal, 5);
+  const uncertainties = sanitizeStringArray(obj.uncertainties, 5);
+
+  if (fitsGoal.length === 0) {
+    fitsGoal.push('Review aligned with your stated general-wellness goal.');
+  }
+  if (uncertainties.length === 0) {
+    uncertainties.push('Portion details, preparation, and individual clinical factors remain unverified.');
+  }
+
+  return {
+    observedFoods: obj.observedFoods !== undefined ? sanitizeStringArray(obj.observedFoods, 10, 120) : undefined,
+    clarificationQuestions: sanitizeStringArray(obj.clarificationQuestions, 2, 200),
+    fitsGoal,
+    uncertainties,
+    suggestedNextAction,
+    requiresProfessionalFollowUp: Boolean(obj.requiresProfessionalFollowUp),
+    painSafetyTriggered: Boolean(obj.painSafetyTriggered),
+  };
+}
