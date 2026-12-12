@@ -141,6 +141,20 @@ export class DemoFeedbackAdapter implements FeedbackProvider {
       );
     }
 
+    const contextNotes: string[] = [];
+    if (input.userContext) {
+      const priorMealsToday = input.userContext.today.mealsLogged.length;
+      if (priorMealsToday > 0) {
+        contextNotes.push(
+          `Builds on ${priorMealsToday} earlier ${priorMealsToday === 1 ? 'meal' : 'meals'} logged today toward steady consistency.`
+        );
+      } else if (input.userContext.last7Days.workouts > 0) {
+        contextNotes.push(
+          `Supports recovery alongside your ${input.userContext.last7Days.workouts} recorded ${input.userContext.last7Days.workouts === 1 ? 'workout' : 'workouts'} in the past 7 days.`
+        );
+      }
+    }
+
     return {
       source: 'demo_template',
       model: null,
@@ -149,10 +163,11 @@ export class DemoFeedbackAdapter implements FeedbackProvider {
         clarificationQuestions: clarificationQuestions.slice(0, 2),
         fitsGoal: [
           `This ${slotPrefix}${timingLabel} (${foods.length > 0 ? foods.join(', ') : 'brief entry'}) is saved as a low-effort check-in toward "${input.goalPlan.goalText}".`,
+          ...contextNotes,
           input.goalPlan.trainerInstructions
             ? `Keep your saved trainer/professional note in mind: "${input.goalPlan.trainerInstructions}".`
             : 'Using short descriptions keeps logging sustainable between professional appointments.',
-        ],
+        ].slice(0, 3),
         uncertainties: [
           input.photoProvided
             ? 'Photo analysis is not running in Demo mode; uploaded image bytes were not inspected or saved.'

@@ -131,4 +131,64 @@ export interface DraftGuidanceResponse {
   inputSummary: string;
   photoProvided: boolean;
   photoNote?: string;
+  contextHighlights?: string[];
+}
+
+export interface DailyInsightContent {
+  headline: string;
+  summary: string;
+  observations: string[];
+  suggestedAction: string;
+  actionCategory: ActionCategory;
+}
+
+export interface DailyInsightResponse extends DailyInsightContent {
+  source: FeedbackSource;
+  model: string | null;
+  localDate: string;
+  effectiveTone: EffectiveTone;
+  generatedAt: string;
+  contextHighlights: string[];
+  fallbackUsed: boolean;
+  aiError?: string;
+  aiErrorStatus?: number;
+}
+
+export interface ProgressReflectionContent {
+  headline: string;
+  summary: string;
+  patterns: string[];
+  suggestedAdjustment: string;
+  actionCategory: ActionCategory;
+}
+
+export interface ProgressReflectionResponse extends ProgressReflectionContent {
+  rangeDays: 7 | 14 | 30;
+  source: FeedbackSource;
+  model: string | null;
+  localDate: string;
+  effectiveTone: EffectiveTone;
+  generatedAt: string;
+  contextHighlights: string[];
+  fallbackUsed: boolean;
+  aiError?: string;
+  aiErrorStatus?: number;
+}
+
+export interface PlanAlignmentContent {
+  headline: string;
+  summary: string;
+  alignmentNotes: string[];
+  practicalTip: string;
+}
+
+export interface PlanAlignmentResponse extends PlanAlignmentContent {
+  source: FeedbackSource;
+  model: string | null;
+  localDate: string;
+  generatedAt: string;
+  contextHighlights: string[];
+  fallbackUsed: boolean;
+  aiError?: string;
+  aiErrorStatus?: number;
 }

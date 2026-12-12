@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { saveGoalPlan } from '../api';
-import type { AppStateResponse } from '../types';
+import { fetchPlanAlignment, saveGoalPlan } from '../api';
+import type { AppStateResponse, PlanAlignmentResponse } from '../types';
 
 interface PlanViewProps {
   state: AppStateResponse;
@@ -17,6 +17,9 @@ export function PlanView({ state, onRefresh }: PlanViewProps) {
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [alignment, setAlignment] = useState<PlanAlignmentResponse | null>(null);
+  const [checkingAlignment, setCheckingAlignment] = useState(false);
+  const [alignmentError, setAlignmentError] = useState<string | null>(null);
 
   useEffect(() => {
     setGoalText(state.currentGoal.goalText);
@@ -49,6 +52,26 @@ export function PlanView({ state, onRefresh }: PlanViewProps) {
       setError(err instanceof Error ? err.message : 'Failed to save goal and plan.');
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function handleCheckAlignment(useLiveDeepSeek = true) {
+    setCheckingAlignment(true);
+    setAlignmentError(null);
+    try {
+      const res = await fetchPlanAlignment({
+        goalText,
+        trainerInstructions,
+        exerciseRoutine,
+        trainerCues,
+        localDate: state.localDate,
+        useLiveDeepSeek,
+      });
+      setAlignment(res);
+    } catch (err) {
+      setAlignmentError(err instanceof Error ? err.message : 'Unable to review plan alignment.');
+    } finally {
+      setCheckingAlignment(false);
     }
   }
 
@@ -124,10 +147,73 @@ export function PlanView({ state, onRefresh }: PlanViewProps) {
             </div>
           </div>
 
-          <button type="submit" className="btn btn-primary" disabled={saving}>
-            {saving ? 'Saving plan...' : 'Save New Plan Version'}
-          </button>
+          <div className="btn-row">
+            <button type="submit" className="btn btn-primary" disabled={saving}>
+              {saving ? 'Saving plan...' : 'Save New Plan Version'}
+            </button>
+            <button
+              type="button"
+              className="btn"
+              disabled={checkingAlignment || !goalText.trim()}
+              onClick={() => void handleCheckAlignment(true)}
+            >
+              {checkingAlignment ? 'Checking alignment...' : 'Check Plan Alignment (AI)'}
+            </button>
+          </div>
         </form>
+
+        {checkingAlignment && (
+          <div className="alert alert-info" style={{ marginTop: 14, marginBottom: 0 }} role="status">
+            Reviewing your draft plan against your last 14 days of saved activity with DeepSeek AI...
+          </div>
+        )}
+
+        {alignmentError && (
+          <div className="alert alert-error" style={{ marginTop: 14, marginBottom: 0 }} role="alert">
+            <div>{alignmentError}</div>
+            <button
+              type="button"
+              className="btn btn-small"
+              style={{ marginTop: 8 }}
+              onClick={() => void handleCheckAlignment(false)}
+            >
+              Use local plan check
+            </button>
+          </div>
+        )}
+
+        {alignment && !checkingAlignment && (
+          <div className="preview-box" style={{ marginTop: 16, marginBottom: 0 }}>
+            <div className="btn-row" style={{ justifyContent: 'space-between', marginBottom: 8 }}>
+              <strong>{alignment.headline}</strong>
+              <span
+                className={`badge ${alignment.source === 'deepseek' ? 'badge-live' : 'badge-subtle'}`}
+              >
+                {alignment.source === 'deepseek'
+                  ? `DeepSeek AI (${alignment.model ?? 'deepseek-chat'})`
+                  : alignment.fallbackUsed
+                    ? 'Local check (fallback)'
+                    : 'Local check'}
+              </span>
+            </div>
+            {alignment.fallbackUsed && alignment.aiError && (
+              <div className="alert alert-warn" style={{ marginBottom: 10 }}>
+                <strong>DeepSeek unavailable:</strong> {alignment.aiError}
+              </div>
+            )}
+            <p className="muted" style={{ marginTop: 0, marginBottom: 8 }}>
+              {alignment.summary}
+            </p>
+            <ul className="clean-list" style={{ marginBottom: 10 }}>
+              {alignment.alignmentNotes.map((note, idx) => (
+                <li key={idx}>{note}</li>
+              ))}
+            </ul>
+            <div>
+              <strong>Practical tip:</strong> {alignment.practicalTip}
+            </div>
+          </div>
+        )}
       </section>
 
       <section className="card">
@@ -138,7 +224,27 @@ export function PlanView({ state, onRefresh }: PlanViewProps) {
         </p>
         {[...state.goalVersions].reverse().map((v) => {
           const isCurrent = v.id === state.currentGoal.id;
-          return (
+          async function handleCheckAlignment(useLiveDeepSeek = true) {
+    setCheckingAlignment(true);
+    setAlignmentError(null);
+    try {
+      const res = await fetchPlanAlignment({
+        goalText,
+        trainerInstructions,
+        exerciseRoutine,
+        trainerCues,
+        localDate: state.localDate,
+        useLiveDeepSeek,
+      });
+      setAlignment(res);
+    } catch (err) {
+      setAlignmentError(err instanceof Error ? err.message : 'Unable to review plan alignment.');
+    } finally {
+      setCheckingAlignment(false);
+    }
+  }
+
+  return (
             <div key={v.id} className="record-item">
               <div className="badge-row" style={{ marginBottom: 6 }}>
                 <strong>Version {v.versionNumber}</strong>

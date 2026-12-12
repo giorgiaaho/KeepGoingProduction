@@ -188,6 +188,311 @@ test('DeepSeek integration: 402 Insufficient Balance returns clear actionable er
     assert.equal(res.status, 402);
     const body = (await res.json()) as { error: string };
     assert.match(body.error, /Insufficient Balance/i);
+
+    // Daily insights gracefully falls back to deterministic local insight with clear error metadata
+    const insightRes = await fetch(`${baseUrl}/api/insights/daily`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ localDate: '2026-12-12', useLiveDeepSeek: true }),
+    });
+    assert.equal(insightRes.status, 200);
+    const insight = (await insightRes.json()) as {
+      source: string;
+      fallbackUsed: boolean;
+      aiError?: string;
+      aiErrorStatus?: number;
+      headline: string;
+      suggestedAction: string;
+    };
+    assert.equal(insight.source, 'demo_template');
+    assert.equal(insight.fallbackUsed, true);
+    assert.equal(insight.aiErrorStatus, 402);
+    assert.match(insight.aiError ?? '', /Insufficient Balance/i);
+    assert.ok(insight.headline.length > 0);
+    assert.ok(insight.suggestedAction.length > 0);
+  } finally {
+    await new Promise<void>((resolve) => srv.close(() => resolve()));
+    await mock.close();
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('DeepSeek integration: daily insights & contextual meal reviews pass real saved user history and allow quick action save', async () => {
+  const capturedPayloads: Array<Record<string, unknown>> = [];
+
+  const mock = await startMockDeepSeek((reqBody) => {
+    const messages = reqBody.messages as Array<{ role: string; content: string }>;
+    const userJson = JSON.parse(messages[1].content) as Record<string, unknown>;
+    capturedPayloads.push(userJson);
+
+    if (userJson.task === 'personalized_daily_wellness_insight') {
+      return {
+        status: 200,
+        payload: {
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  headline: 'Build on your workout momentum tonight',
+                  summary:
+                    'You logged breakfast and a workout day—pair dinner with a simple vegetable side.',
+                  observations: [
+                    '1 meal already logged today.',
+                    '1 workout recorded in the past 7 days.',
+                  ],
+                  suggestedAction: 'Add one roasted vegetable side to dinner tonight.',
+                  actionCategory: 'meal',
+                }),
+              },
+            },
+          ],
+        },
+      };
+    }
+
+    return {
+      status: 200,
+      payload: {
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                observedFoods: ['Grilled chicken', 'brown rice', 'greens'],
+                clarificationQuestions: [],
+                fitsGoal: ['Complements your earlier breakfast and supports recovery after training.'],
+                uncertainties: ['Exact portion sizes remain unverified.'],
+                suggestedNextAction: 'Drink a full glass of water with lunch.',
+                requiresProfessionalFollowUp: false,
+                painSafetyTriggered: false,
+              }),
+            },
+          },
+        ],
+      },
+    };
+  });
+
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'kg-deepseek-ctx-'));
+  const dataFile = path.join(tmpDir, 'keepgoing.json');
+  const { app } = createApp({
+    port: 0,
+    host: '127.0.0.1',
+    dataFile,
+    liveDeepSeekEnabled: true,
+    deepSeekApiKeyConfigured: true,
+    deepSeekApiKey: 'sk-test-context-key',
+    deepSeekBaseUrl: mock.baseUrl,
+    liveGeminiEnabled: false,
+    geminiApiKeyConfigured: false,
+    geminiApiKey: '',
+  });
+  const srv = http.createServer(app);
+  await new Promise<void>((resolve) => srv.listen(0, '127.0.0.1', resolve));
+  const addr = srv.address();
+  if (!addr || typeof addr === 'string') throw new Error('Test server bind failed');
+  const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+  try {
+    // Seed a saved check-in and one breakfast review
+    await fetch(`${baseUrl}/api/checkins`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        movementOutcome: 'workout',
+        motivationRating: 4,
+        eveningNote: 'Felt strong after squats.',
+        localDate: '2026-12-12',
+      }),
+    });
+
+    const bfForm = new FormData();
+    bfForm.append('mealDescription', 'Oatmeal with berries');
+    bfForm.append('mealSlot', 'breakfast');
+    bfForm.append('localDate', '2026-12-12');
+    const bfDraft = (await (
+      await fetch(`${baseUrl}/api/reviews/meal`, { method: 'POST', body: bfForm })
+    ).json()) as Record<string, unknown>;
+    await fetch(`${baseUrl}/api/reviews/commit`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ...bfDraft,
+        selectedActionText: 'Hydrate mid-morning',
+        helpfulnessRating: 'helpful',
+      }),
+    });
+
+    // 1. Daily insight receives real context (1 meal today, 1 workout in 7d)
+    const insightRes = await fetch(`${baseUrl}/api/insights/daily`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ localDate: '2026-12-12', useLiveDeepSeek: true }),
+    });
+    assert.equal(insightRes.status, 200);
+    const insight = (await insightRes.json()) as {
+      source: string;
+      fallbackUsed: boolean;
+      headline: string;
+      suggestedAction: string;
+      actionCategory: string;
+      contextHighlights: string[];
+    };
+    assert.equal(insight.source, 'deepseek');
+    assert.equal(insight.fallbackUsed, false);
+    assert.equal(insight.headline, 'Build on your workout momentum tonight');
+    assert.ok(insight.contextHighlights.some((h) => h.includes('1 meal today')));
+
+    // Save suggested action via POST /api/actions
+    const quickActionRes = await fetch(`${baseUrl}/api/actions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        category: insight.actionCategory,
+        text: insight.suggestedAction,
+        source: insight.source,
+        localDate: '2026-12-12',
+      }),
+    });
+    assert.equal(quickActionRes.status, 201);
+
+    // 2. Contextual lunch review sends today's breakfast & workout history to DeepSeek
+    const lunchForm = new FormData();
+    lunchForm.append('mealDescription', 'Grilled chicken, brown rice, and greens');
+    lunchForm.append('mealSlot', 'lunch');
+    lunchForm.append('useLiveDeepSeek', 'true');
+    lunchForm.append('localDate', '2026-12-12');
+    const lunchRes = await fetch(`${baseUrl}/api/reviews/meal`, { method: 'POST', body: lunchForm });
+    assert.equal(lunchRes.status, 200);
+    const lunchDraft = (await lunchRes.json()) as {
+      source: string;
+      contextHighlights: string[];
+    };
+    assert.equal(lunchDraft.source, 'deepseek');
+    assert.ok(lunchDraft.contextHighlights.some((h) => h.includes('1 workout')));
+
+    const mealPayload = capturedPayloads.find(
+      (p) => p.task === 'contextual_general_wellness_meal_review'
+    );
+    assert.ok(mealPayload, 'Expected contextual meal payload to reach DeepSeek');
+    const savedCtx = mealPayload.savedUserContext as {
+      mealsAlreadyLoggedToday: string[];
+      movementLast7Days: { workouts: number };
+    };
+    assert.ok(
+      savedCtx.mealsAlreadyLoggedToday.some((m) => m.includes('Oatmeal with berries')),
+      'DeepSeek meal review must receive earlier meals logged today'
+    );
+    assert.equal(savedCtx.movementLast7Days.workouts, 1);
+  } finally {
+    await new Promise<void>((resolve) => srv.close(() => resolve()));
+    await mock.close();
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('DeepSeek integration: progress reflection & plan alignment endpoints work and include real context', async () => {
+  const mock = await startMockDeepSeek((reqBody) => {
+    const messages = reqBody.messages as Array<{ role: string; content: string }>;
+    const payload = JSON.parse(messages[1].content) as Record<string, unknown>;
+
+    if (payload.task === 'progress_window_wellness_reflection') {
+      return {
+        status: 200,
+        payload: {
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  headline: 'Steady 7-day consistency',
+                  summary: 'You recorded 1 workout and honest check-ins this week.',
+                  patterns: ['1 workout logged over the 7-day window.'],
+                  suggestedAdjustment: 'Keep your planned rest days visible next week.',
+                  actionCategory: 'movement',
+                }),
+              },
+            },
+          ],
+        },
+      };
+    }
+
+    return {
+      status: 200,
+      payload: {
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                headline: 'Clear, realistic strength routine',
+                summary: 'Your goal and cues align cleanly with your recent training week.',
+                alignmentNotes: ['Trainer stop-signals are clearly written.'],
+                practicalTip: 'Keep two planned rest days noted between strength sessions.',
+              }),
+            },
+          },
+        ],
+      },
+    };
+  });
+
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'kg-deepseek-more-'));
+  const dataFile = path.join(tmpDir, 'keepgoing.json');
+  const { app } = createApp({
+    port: 0,
+    host: '127.0.0.1',
+    dataFile,
+    liveDeepSeekEnabled: true,
+    deepSeekApiKeyConfigured: true,
+    deepSeekApiKey: 'sk-test-key',
+    deepSeekBaseUrl: mock.baseUrl,
+    liveGeminiEnabled: false,
+    geminiApiKeyConfigured: false,
+    geminiApiKey: '',
+  });
+  const srv = http.createServer(app);
+  await new Promise<void>((resolve) => srv.listen(0, '127.0.0.1', resolve));
+  const addr = srv.address();
+  if (!addr || typeof addr === 'string') throw new Error('Test server bind failed');
+  const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+  try {
+    const progRes = await fetch(`${baseUrl}/api/insights/progress`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ rangeDays: 7, localDate: '2026-12-12', useLiveDeepSeek: true }),
+    });
+    assert.equal(progRes.status, 200);
+    const prog = (await progRes.json()) as {
+      source: string;
+      rangeDays: number;
+      fallbackUsed: boolean;
+      headline: string;
+    };
+    assert.equal(prog.source, 'deepseek');
+    assert.equal(prog.rangeDays, 7);
+    assert.equal(prog.fallbackUsed, false);
+
+    const planRes = await fetch(`${baseUrl}/api/insights/plan`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        goalText: 'Build consistent strength twice per week.',
+        trainerInstructions: 'Protein after sessions.',
+        exerciseRoutine: 'Tue/Sat strength.',
+        trainerCues: 'Pause on joint pain.',
+        localDate: '2026-12-12',
+        useLiveDeepSeek: true,
+      }),
+    });
+    assert.equal(planRes.status, 200);
+    const plan = (await planRes.json()) as {
+      source: string;
+      fallbackUsed: boolean;
+      practicalTip: string;
+    };
+    assert.equal(plan.source, 'deepseek');
+    assert.equal(plan.fallbackUsed, false);
+    assert.ok(plan.practicalTip.length > 0);
   } finally {
     await new Promise<void>((resolve) => srv.close(() => resolve()));
     await mock.close();

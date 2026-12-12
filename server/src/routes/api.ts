@@ -9,14 +9,24 @@ import { GeminiFeedbackAdapter } from '../adapters/geminiAdapter.js';
 import type {
   ActionCategory,
   CheckInRecord,
+  DailyInsightResponse,
   DraftGuidanceResponse,
   FeedbackSource,
   GoalPlanSnapshot,
   GoalPlanVersion,
   NextActionRecord,
+  PlanAlignmentResponse,
+  ProgressReflectionResponse,
   ReviewType,
   SavedReview,
 } from '../types.js';
+import {
+  buildLocalDailyInsight,
+  buildLocalPlanAlignment,
+  buildLocalProgressReflection,
+  buildRangeContextSummary,
+  buildUserContextSummary,
+} from '../context.js';
 import {
   buildActionPreviews,
   buildCoachIntro,
@@ -28,6 +38,7 @@ import {
   ValidationError,
   cleanText,
   requireNonEmptyText,
+  validateActionCategory,
   validateActionOutcome,
   validateDailyOverride,
   validateDefaultTone,
@@ -281,6 +292,7 @@ export function createApiRouter(config: AppConfig, store: JsonFileStore): expres
       }
 
       const provider = resolved.provider;
+      const userContext = buildUserContextSummary(storeState, localDate);
       const output = await provider.reviewMeal({
         mealDescription,
         confirmedFoods,
@@ -291,6 +303,7 @@ export function createApiRouter(config: AppConfig, store: JsonFileStore): expres
         photoBuffer: req.file?.buffer,
         photoMimeType: req.file?.mimetype as 'image/jpeg' | 'image/png' | undefined,
         goalPlan: snapshot,
+        userContext,
       });
 
       const coachIntro = buildCoachIntro(toneState.effectiveTone, {
@@ -322,6 +335,7 @@ export function createApiRouter(config: AppConfig, store: JsonFileStore): expres
         photoNote: req.file
           ? `Photo received (${req.file.mimetype}, ${Math.round(req.file.size / 1024)} KB) for this request only and discarded immediately.`
           : undefined,
+        contextHighlights: userContext.highlights,
       };
 
       res.json(response);
@@ -377,6 +391,7 @@ export function createApiRouter(config: AppConfig, store: JsonFileStore): expres
         provider = resolved.provider;
       }
 
+      const userContext = buildUserContextSummary(storeState, localDate);
       const output = await provider.reviewExercisePlan({
         exerciseRoutine: exerciseRoutine || currentGoal.exerciseRoutine,
         trainerCues: trainerCues || currentGoal.trainerCues,
@@ -384,6 +399,7 @@ export function createApiRouter(config: AppConfig, store: JsonFileStore): expres
         painStatus,
         painNote,
         goalPlan: snapshot,
+        userContext,
       });
 
       const painTriggered = output.guidance.painSafetyTriggered;
@@ -411,6 +427,7 @@ export function createApiRouter(config: AppConfig, store: JsonFileStore): expres
           ? `Pain/discomfort check (${painStatus}): ${painNote || 'flagged before movement coaching'}`
           : exerciseRoutine || currentGoal.exerciseRoutine,
         photoProvided: false,
+        contextHighlights: painTriggered ? undefined : userContext.highlights,
       };
 
       res.json(response);
@@ -539,6 +556,262 @@ export function createApiRouter(config: AppConfig, store: JsonFileStore): expres
       });
 
       res.json({ review: updatedReview });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/insights/daily', async (req, res, next) => {
+    try {
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const now = new Date();
+      const localDate =
+        typeof body.localDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.localDate)
+          ? body.localDate
+          : getLocalDateString(now);
+      const preferLive = body.useLiveDeepSeek !== false && body.useLiveDeepSeek !== 'false';
+
+      const storeState = await store.read();
+      const context = buildUserContextSummary(storeState, localDate);
+      const toneState = resolveEffectiveTone(storeState.coachSettings, localDate);
+
+      if (preferLive && config.liveDeepSeekEnabled && deepSeekAdapter) {
+        try {
+          const result = await deepSeekAdapter.generateDailyInsight({
+            context,
+            effectiveTone: toneState.effectiveTone,
+          });
+          const response: DailyInsightResponse = {
+            ...result.insight,
+            source: result.source,
+            model: result.model,
+            localDate,
+            effectiveTone: toneState.effectiveTone,
+            generatedAt: now.toISOString(),
+            contextHighlights: context.highlights,
+            fallbackUsed: false,
+          };
+          res.json(response);
+          return;
+        } catch (err) {
+          const localFallback = buildLocalDailyInsight(context, toneState.effectiveTone);
+          const aiError =
+            err instanceof Error ? err.message : 'DeepSeek could not generate a daily insight.';
+          const aiErrorStatus = err instanceof ValidationError ? err.statusCode : 502;
+          const response: DailyInsightResponse = {
+            ...localFallback,
+            source: 'demo_template',
+            model: null,
+            localDate,
+            effectiveTone: toneState.effectiveTone,
+            generatedAt: now.toISOString(),
+            contextHighlights: context.highlights,
+            fallbackUsed: true,
+            aiError,
+            aiErrorStatus,
+          };
+          res.json(response);
+          return;
+        }
+      }
+
+      const localInsight = buildLocalDailyInsight(context, toneState.effectiveTone);
+      const response: DailyInsightResponse = {
+        ...localInsight,
+        source: 'demo_template',
+        model: null,
+        localDate,
+        effectiveTone: toneState.effectiveTone,
+        generatedAt: now.toISOString(),
+        contextHighlights: context.highlights,
+        fallbackUsed: false,
+      };
+      res.json(response);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/insights/progress', async (req, res, next) => {
+    try {
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const now = new Date();
+      const localDate =
+        typeof body.localDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.localDate)
+          ? body.localDate
+          : getLocalDateString(now);
+      const rawRange = Number(body.rangeDays);
+      const rangeDays: 7 | 14 | 30 = rawRange === 14 ? 14 : rawRange === 30 ? 30 : 7;
+      const preferLive = body.useLiveDeepSeek !== false && body.useLiveDeepSeek !== 'false';
+
+      const storeState = await store.read();
+      const summary = buildRangeContextSummary(storeState, localDate, rangeDays);
+      const toneState = resolveEffectiveTone(storeState.coachSettings, localDate);
+
+      if (preferLive && config.liveDeepSeekEnabled && deepSeekAdapter) {
+        try {
+          const result = await deepSeekAdapter.generateProgressReflection({
+            summary,
+            effectiveTone: toneState.effectiveTone,
+          });
+          const response: ProgressReflectionResponse = {
+            ...result.reflection,
+            rangeDays,
+            source: result.source,
+            model: result.model,
+            localDate,
+            effectiveTone: toneState.effectiveTone,
+            generatedAt: now.toISOString(),
+            contextHighlights: summary.highlights,
+            fallbackUsed: false,
+          };
+          res.json(response);
+          return;
+        } catch (err) {
+          const localFallback = buildLocalProgressReflection(summary, toneState.effectiveTone);
+          const aiError =
+            err instanceof Error ? err.message : 'DeepSeek could not generate a progress reflection.';
+          const aiErrorStatus = err instanceof ValidationError ? err.statusCode : 502;
+          const response: ProgressReflectionResponse = {
+            ...localFallback,
+            rangeDays,
+            source: 'demo_template',
+            model: null,
+            localDate,
+            effectiveTone: toneState.effectiveTone,
+            generatedAt: now.toISOString(),
+            contextHighlights: summary.highlights,
+            fallbackUsed: true,
+            aiError,
+            aiErrorStatus,
+          };
+          res.json(response);
+          return;
+        }
+      }
+
+      const localReflection = buildLocalProgressReflection(summary, toneState.effectiveTone);
+      const response: ProgressReflectionResponse = {
+        ...localReflection,
+        rangeDays,
+        source: 'demo_template',
+        model: null,
+        localDate,
+        effectiveTone: toneState.effectiveTone,
+        generatedAt: now.toISOString(),
+        contextHighlights: summary.highlights,
+        fallbackUsed: false,
+      };
+      res.json(response);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/insights/plan', async (req, res, next) => {
+    try {
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const draftPlan = validateGoalPayload(body);
+      const now = new Date();
+      const localDate =
+        typeof body.localDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.localDate)
+          ? body.localDate
+          : getLocalDateString(now);
+      const preferLive = body.useLiveDeepSeek !== false && body.useLiveDeepSeek !== 'false';
+
+      const storeState = await store.read();
+      const recentContext = buildRangeContextSummary(storeState, localDate, 14);
+
+      if (preferLive && config.liveDeepSeekEnabled && deepSeekAdapter) {
+        try {
+          const result = await deepSeekAdapter.generatePlanAlignment({
+            draftPlan,
+            recentContext,
+          });
+          const response: PlanAlignmentResponse = {
+            ...result.alignment,
+            source: result.source,
+            model: result.model,
+            localDate,
+            generatedAt: now.toISOString(),
+            contextHighlights: recentContext.highlights,
+            fallbackUsed: false,
+          };
+          res.json(response);
+          return;
+        } catch (err) {
+          const localFallback = buildLocalPlanAlignment(draftPlan, recentContext);
+          const aiError =
+            err instanceof Error ? err.message : 'DeepSeek could not review plan alignment.';
+          const aiErrorStatus = err instanceof ValidationError ? err.statusCode : 502;
+          const response: PlanAlignmentResponse = {
+            ...localFallback,
+            source: 'demo_template',
+            model: null,
+            localDate,
+            generatedAt: now.toISOString(),
+            contextHighlights: recentContext.highlights,
+            fallbackUsed: true,
+            aiError,
+            aiErrorStatus,
+          };
+          res.json(response);
+          return;
+        }
+      }
+
+      const localAlignment = buildLocalPlanAlignment(draftPlan, recentContext);
+      const response: PlanAlignmentResponse = {
+        ...localAlignment,
+        source: 'demo_template',
+        model: null,
+        localDate,
+        generatedAt: now.toISOString(),
+        contextHighlights: recentContext.highlights,
+        fallbackUsed: false,
+      };
+      res.json(response);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/actions', async (req, res, next) => {
+    try {
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const category = validateActionCategory(body.category);
+      const text = requireNonEmptyText(body.text, 'Action text', 320);
+      const source: FeedbackSource =
+        body.source === 'deepseek'
+          ? 'deepseek'
+          : body.source === 'gemini'
+            ? 'gemini'
+            : 'demo_template';
+      const now = new Date();
+      const localDate =
+        typeof body.localDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.localDate)
+          ? body.localDate
+          : getLocalDateString(now);
+
+      let savedAction!: NextActionRecord;
+      await store.update((current) => {
+        const currentGoal = current.goalVersions[current.goalVersions.length - 1];
+        savedAction = {
+          id: crypto.randomUUID(),
+          createdAt: now.toISOString(),
+          localDate,
+          category,
+          text,
+          outcome: 'not_recorded',
+          reviewId: null,
+          source,
+          goalPlanVersionId: currentGoal.id,
+        };
+        current.actions.push(savedAction);
+        return current;
+      });
+
+      res.status(201).json({ action: savedAction });
     } catch (err) {
       next(err);
     }

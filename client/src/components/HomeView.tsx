@@ -1,8 +1,15 @@
-import { useEffect, useState } from 'react';
-import { getBrowserLocalDate, saveCoachTone, updateActionOutcome } from '../api';
+import { useCallback, useEffect, useState } from 'react';
+import {
+  createQuickAction,
+  fetchDailyInsight,
+  getBrowserLocalDate,
+  saveCoachTone,
+  updateActionOutcome,
+} from '../api';
 import type {
   ActionOutcome,
   AppStateResponse,
+  DailyInsightResponse,
   EffectiveTone,
   MovementOutcome,
   NextActionRecord,
@@ -14,6 +21,7 @@ import {
   MessageCircleIcon,
   MoonIcon,
   PlusIcon,
+  RefreshIcon,
   SparklesIcon,
   SunIcon,
   TargetIcon,
@@ -135,6 +143,37 @@ export function HomeView({ state, onRefresh, onNavigate }: HomeViewProps) {
   const [inlineError, setInlineError] = useState<string | null>(null);
   const [barsReady, setBarsReady] = useState(false);
 
+  // Personalized daily AI insight state
+  const [insight, setInsight] = useState<DailyInsightResponse | null>(null);
+  const [insightLoading, setInsightLoading] = useState(true);
+  const [insightError, setInsightError] = useState<string | null>(null);
+  const [addingInsightAction, setAddingInsightAction] = useState(false);
+  const [insightAddedNotice, setInsightAddedNotice] = useState(false);
+
+  const loadInsight = useCallback(
+    async (useLiveDeepSeek = true) => {
+      setInsightLoading(true);
+      setInsightError(null);
+      setInsightAddedNotice(false);
+      try {
+        const res = await fetchDailyInsight({
+          localDate: state.localDate,
+          useLiveDeepSeek,
+        });
+        setInsight(res);
+      } catch (err) {
+        setInsightError(err instanceof Error ? err.message : 'Unable to load daily insight.');
+      } finally {
+        setInsightLoading(false);
+      }
+    },
+    [state.localDate]
+  );
+
+  useEffect(() => {
+    void loadInsight(true);
+  }, [loadInsight, state.effectiveTone, state.currentGoal.id]);
+
   useEffect(() => {
     const id = requestAnimationFrame(() => setBarsReady(true));
     return () => cancelAnimationFrame(id);
@@ -218,6 +257,32 @@ export function HomeView({ state, onRefresh, onNavigate }: HomeViewProps) {
       setSwitchingTone(null);
     }
   }
+
+  async function handleAddInsightAction() {
+    if (!insight) return;
+    setInlineError(null);
+    setAddingInsightAction(true);
+    try {
+      await createQuickAction({
+        category: insight.actionCategory,
+        text: insight.suggestedAction,
+        source: insight.source,
+        localDate: state.localDate,
+      });
+      await onRefresh();
+      setInsightAddedNotice(true);
+    } catch (err) {
+      setInlineError(err instanceof Error ? err.message : 'Could not add action to Today’s Plan.');
+    } finally {
+      setAddingInsightAction(false);
+    }
+  }
+
+  const insightActionAlreadySaved =
+    Boolean(insight) &&
+    todayActions.some(
+      (a) => a.text.trim().toLowerCase() === insight?.suggestedAction.trim().toLowerCase()
+    );
 
   // Primary ring uses today's actions when present, otherwise 7-day logged actions
   const ringUsesToday = todayActions.length > 0;
@@ -658,24 +723,131 @@ export function HomeView({ state, onRefresh, onNavigate }: HomeViewProps) {
             </button>
           </section>
 
-          {/* AI Coach Card */}
-          <section className="wl-card wl-coach-card-hero">
-            <div className="wl-coach-top">
-              <div className="wl-coach-avatar">
-                <SparklesIcon size={18} />
+          {/* AI Coach & Personalized Daily Insight Card */}
+          <section className="wl-card wl-coach-card-hero" aria-label="Personalized Daily Insight">
+            <div className="wl-coach-top-row">
+              <div className="wl-coach-top" style={{ marginBottom: 0 }}>
+                <div className="wl-coach-avatar">
+                  <SparklesIcon size={18} />
+                </div>
+                <div>
+                  <h3 className="wl-coach-title">Daily Wellness Insight</h3>
+                  <span className="wl-coach-badge">
+                    {insight?.source === 'deepseek'
+                      ? `DeepSeek AI · ${toneInfo.label}`
+                      : insight?.fallbackUsed
+                        ? `Local fallback · ${toneInfo.label}`
+                        : `${toneInfo.label}${state.overrideActive ? ' · Today only' : ' · Default'}`}
+                  </span>
+                </div>
               </div>
-              <div>
-                <h3 className="wl-coach-title">Your Wellness Coach</h3>
-                <span className="wl-coach-badge">
-                  {toneInfo.label}
-                  {state.overrideActive ? ' · Today only' : ' · Default'}
-                </span>
-              </div>
+              <button
+                type="button"
+                className={`wl-coach-refresh ${insightLoading ? 'spinning' : ''}`}
+                disabled={insightLoading}
+                onClick={() => void loadInsight(true)}
+                aria-label="Refresh daily insight"
+                title="Refresh insight"
+              >
+                <RefreshIcon size={15} />
+              </button>
             </div>
 
-            <p className="wl-coach-message">
-              {todayCheckIn?.eveningCoachMessage ?? toneInfo.coachPrompt}
-            </p>
+            {insightLoading ? (
+              <div className="wl-coach-loading" role="status" aria-live="polite">
+                <div className="wl-coach-shimmer" style={{ width: '72%' }} />
+                <div className="wl-coach-shimmer" style={{ width: '100%' }} />
+                <div className="wl-coach-shimmer" style={{ width: '86%' }} />
+                <span className="wl-coach-loading-text">
+                  Reviewing your goal, meals, and 7-day log...
+                </span>
+              </div>
+            ) : insightError ? (
+              <div className="wl-coach-notice error" role="alert">
+                <div>{insightError}</div>
+                <div className="wl-btn-group" style={{ marginTop: 8 }}>
+                  <button
+                    type="button"
+                    className="wl-tone-pill active"
+                    onClick={() => void loadInsight(true)}
+                  >
+                    Retry
+                  </button>
+                  <button
+                    type="button"
+                    className="wl-tone-pill"
+                    onClick={() => void loadInsight(false)}
+                  >
+                    Use local insight
+                  </button>
+                </div>
+              </div>
+            ) : insight ? (
+              <div className="wl-insight-body">
+                {insight.fallbackUsed && insight.aiError && (
+                  <div className="wl-coach-notice" role="status">
+                    <span>
+                      <strong>DeepSeek unavailable:</strong> {insight.aiError}
+                    </span>
+                    <button
+                      type="button"
+                      className="wl-tone-pill"
+                      onClick={() => void loadInsight(true)}
+                    >
+                      Retry DeepSeek
+                    </button>
+                  </div>
+                )}
+
+                <div className="wl-insight-headline">{insight.headline}</div>
+                <p className="wl-coach-message">{insight.summary}</p>
+
+                {insight.observations.length > 0 && (
+                  <ul className="wl-insight-list">
+                    {insight.observations.map((obs, idx) => (
+                      <li key={idx}>{obs}</li>
+                    ))}
+                  </ul>
+                )}
+
+                {insight.contextHighlights.length > 0 && (
+                  <div className="wl-insight-chips" aria-label="Context used">
+                    {insight.contextHighlights.map((chip, idx) => (
+                      <span key={idx} className="wl-insight-chip">
+                        {chip}
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                <div className="wl-insight-action-box">
+                  <div className="wl-insight-action-label">
+                    Suggested {insight.actionCategory === 'meal' ? 'meal' : 'movement'} step
+                  </div>
+                  <div className="wl-insight-action-text">{insight.suggestedAction}</div>
+                  <button
+                    type="button"
+                    className="wl-btn wl-btn-lime wl-btn-sm wl-btn-full"
+                    disabled={addingInsightAction || insightActionAlreadySaved || insightAddedNotice}
+                    onClick={() => void handleAddInsightAction()}
+                  >
+                    {insightActionAlreadySaved || insightAddedNotice ? (
+                      <>
+                        <CheckIcon size={14} />
+                        <span>In Today&apos;s Plan</span>
+                      </>
+                    ) : addingInsightAction ? (
+                      <span>Adding...</span>
+                    ) : (
+                      <>
+                        <PlusIcon size={14} />
+                        <span>Add to Today&apos;s Plan</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+            ) : null}
 
             <div className="wl-coach-switcher">
               <span className="wl-coach-switch-label">Adjust tone for today:</span>
@@ -699,11 +871,11 @@ export function HomeView({ state, onRefresh, onNavigate }: HomeViewProps) {
             <div className="wl-coach-actions">
               <button
                 type="button"
-                className="wl-btn wl-btn-lime wl-btn-full"
+                className="wl-btn wl-btn-coach-ghost wl-btn-full"
                 onClick={() => onNavigate({ page: 'today', todayTab: 'meals' })}
               >
-                <MessageCircleIcon size={16} />
-                <span>Get guidance for today</span>
+                <MessageCircleIcon size={15} />
+                <span>Log a meal with AI guidance</span>
               </button>
               <button
                 type="button"

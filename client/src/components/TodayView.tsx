@@ -151,6 +151,20 @@ export function TodayView({
   const todayActions = state.actions.filter(
     (a) => a.localDate === state.localDate && !a.isDemoSample
   );
+  const todayMealCount = state.reviews.filter(
+    (r) => r.localDate === state.localDate && r.reviewType === 'meal' && !r.isDemoSample
+  ).length;
+  const recentWorkoutCount = state.checkIns.filter(
+    (c) => !c.isDemoSample && c.movementOutcome === 'workout'
+  ).length;
+  const recentRestCount = state.checkIns.filter(
+    (c) =>
+      !c.isDemoSample &&
+      (c.movementOutcome === 'planned_rest' || c.movementOutcome === 'agreed_alternative')
+  ).length;
+  const recentPauseCount = state.checkIns.filter(
+    (c) => !c.isDemoSample && c.movementOutcome === 'discomfort_pause'
+  ).length;
 
   function handleScenarioChange(id: string) {
     setDemoScenarioId(id);
@@ -342,9 +356,23 @@ export function TodayView({
         <section className="card">
           <h2>Meal Check-In</h2>
           <p className="section-lead">
-            Log a quick description or photo to get one practical next step aligned with your
-            goal—no calorie or macro counting required.
+            Log a quick description or photo to get contextual guidance grounded in your goal,
+            today&apos;s meals, and recent activity—no calorie or macro counting required.
           </p>
+
+          <div className="wl-context-strip" aria-label="Saved context used for guidance">
+            <span className="wl-context-label">Context used:</span>
+            <span className="badge badge-accent">Goal v{state.currentGoal.versionNumber}</span>
+            <span className="badge badge-tone">
+              {todayMealCount} {todayMealCount === 1 ? 'meal' : 'meals'} today
+            </span>
+            <span className="badge badge-tone">
+              {todayActions.filter((a) => a.outcome === 'done').length}/{todayActions.length} actions today
+            </span>
+            {recentWorkoutCount > 0 && (
+              <span className="badge badge-tone">{recentWorkoutCount} logged workouts</span>
+            )}
+          </div>
 
           <form onSubmit={handleMealSubmit}>
             <div className="grid-2">
@@ -474,7 +502,11 @@ export function TodayView({
             )}
 
             <button type="submit" className="btn btn-primary" disabled={loadingDraft}>
-              {loadingDraft ? 'Reviewing meal...' : 'Get Meal Guidance'}
+              {loadingDraft
+                ? health?.liveDeepSeekEnabled && useLiveDeepSeek
+                  ? 'Consulting DeepSeek AI...'
+                  : 'Reviewing meal...'
+                : 'Get Meal Guidance'}
             </button>
           </form>
         </section>
@@ -482,8 +514,19 @@ export function TodayView({
         <section className="card">
           <h2>Movement &amp; Routine Check</h2>
           <p className="section-lead">
-            Organize your current workout schedule and trainer cues into one realistic next step.
+            Organize your current workout schedule and trainer cues into one realistic next step
+            informed by your recent activity and recovery log.
           </p>
+
+          <div className="wl-context-strip" aria-label="Movement context used">
+            <span className="wl-context-label">Context used:</span>
+            <span className="badge badge-accent">Goal v{state.currentGoal.versionNumber}</span>
+            <span className="badge badge-tone">{recentWorkoutCount} workouts</span>
+            <span className="badge badge-tone">{recentRestCount} planned rest</span>
+            {recentPauseCount > 0 && (
+              <span className="badge badge-tone">{recentPauseCount} discomfort pauses</span>
+            )}
+          </div>
 
           <form onSubmit={handleExerciseSubmit}>
             <div className="field">
@@ -576,10 +619,22 @@ export function TodayView({
             )}
 
             <button type="submit" className="btn btn-primary" disabled={loadingDraft}>
-              {loadingDraft ? 'Reviewing plan...' : 'Review Exercise Plan'}
+              {loadingDraft
+                ? painStatus === 'none' && health?.liveDeepSeekEnabled && useLiveDeepSeek
+                  ? 'Consulting DeepSeek AI...'
+                  : 'Reviewing plan...'
+                : 'Review Exercise Plan'}
             </button>
           </form>
         </section>
+      )}
+
+      {loadingDraft && (
+        <div className="alert alert-info" role="status" aria-live="polite">
+          {health?.liveDeepSeekEnabled && useLiveDeepSeek
+            ? 'Generating contextual guidance with DeepSeek AI using your saved goal and recent history...'
+            : 'Preparing structured local guidance...'}
+        </div>
       )}
 
       {reviewError && (
@@ -610,11 +665,11 @@ export function TodayView({
               </p>
             </div>
             <div className="badge-row">
-              {draft.source === 'deepseek' && (
-                <span className="badge badge-live">
-                  DeepSeek ({draft.model ?? 'deepseek-chat'})
-                </span>
-              )}
+              <span className={`badge ${draft.source === 'deepseek' ? 'badge-live' : 'badge-subtle'}`}>
+                {draft.source === 'deepseek'
+                  ? `DeepSeek AI (${draft.model ?? 'deepseek-chat'})`
+                  : 'Local guidance'}
+              </span>
               <span className="badge badge-accent">
                 Coach: {TONE_LABELS[draft.effectiveTone]}
               </span>
@@ -623,6 +678,17 @@ export function TodayView({
               </span>
             </div>
           </div>
+
+          {draft.contextHighlights && draft.contextHighlights.length > 0 && (
+            <div className="badge-row" style={{ marginBottom: 12 }}>
+              <span className="muted">Informed by:</span>
+              {draft.contextHighlights.map((item, idx) => (
+                <span key={idx} className="badge badge-subtle">
+                  {item}
+                </span>
+              ))}
+            </div>
+          )}
 
           <div className="preview-box">{draft.coachIntro}</div>
 

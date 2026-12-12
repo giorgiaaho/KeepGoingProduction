@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import {
+  createQuickAction,
   deleteRecord,
+  fetchProgressReflection,
   getBrowserLocalDate,
   resetLocalData,
   toggleDemoSamples,
@@ -13,6 +15,7 @@ import type {
   HealthStatus,
   HelpfulnessRating,
   MovementOutcome,
+  ProgressReflectionResponse,
 } from '../types';
 
 interface DashboardViewProps {
@@ -54,6 +57,11 @@ export function DashboardView({ state, onRefresh }: DashboardViewProps) {
   const [includeSamples, setIncludeSamples] = useState(false);
   const [confirmResetOpen, setConfirmResetOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [reflection, setReflection] = useState<ProgressReflectionResponse | null>(null);
+  const [reflectionLoading, setReflectionLoading] = useState(false);
+  const [reflectionError, setReflectionError] = useState<string | null>(null);
+  const [savingAdjustment, setSavingAdjustment] = useState(false);
+  const [adjustmentSaved, setAdjustmentSaved] = useState(false);
 
   const endDate = state.localDate;
   const startDate = addDays(endDate, -(rangeDays - 1));
@@ -135,6 +143,43 @@ export function DashboardView({ state, onRefresh }: DashboardViewProps) {
     await onRefresh();
   }
 
+  async function handleGenerateReflection(useLiveDeepSeek = true, targetRange = rangeDays) {
+    setReflectionLoading(true);
+    setReflectionError(null);
+    setAdjustmentSaved(false);
+    try {
+      const res = await fetchProgressReflection({
+        rangeDays: targetRange,
+        localDate: state.localDate,
+        useLiveDeepSeek,
+      });
+      setReflection(res);
+    } catch (err) {
+      setReflectionError(
+        err instanceof Error ? err.message : 'Unable to generate progress reflection.'
+      );
+    } finally {
+      setReflectionLoading(false);
+    }
+  }
+
+  async function handleAddAdjustmentToToday() {
+    if (!reflection) return;
+    setSavingAdjustment(true);
+    try {
+      await createQuickAction({
+        category: reflection.actionCategory,
+        text: reflection.suggestedAdjustment,
+        source: reflection.source,
+        localDate: state.localDate,
+      });
+      await onRefresh();
+      setAdjustmentSaved(true);
+    } finally {
+      setSavingAdjustment(false);
+    }
+  }
+
   async function handleReset() {
     setBusy(true);
     try {
@@ -211,6 +256,107 @@ export function DashboardView({ state, onRefresh }: DashboardViewProps) {
           </div>
         </div>
       </div>
+
+      <section className="card">
+        <div className="card-header">
+          <div>
+            <h3>AI Progress Reflection ({rangeDays} days)</h3>
+            <p className="muted" style={{ margin: 0 }}>
+              Synthesizes your saved {rangeDays}-day check-ins, actions, and notes into gentle
+              pattern observations—all numbers above remain deterministic.
+            </p>
+          </div>
+          <div className="btn-row">
+            {reflection && (
+              <span
+                className={`badge ${reflection.source === 'deepseek' ? 'badge-live' : 'badge-subtle'}`}
+              >
+                {reflection.source === 'deepseek'
+                  ? `DeepSeek AI (${reflection.model ?? 'deepseek-chat'})`
+                  : reflection.fallbackUsed
+                    ? 'Local reflection (fallback)'
+                    : 'Local reflection'}
+              </span>
+            )}
+            <button
+              type="button"
+              className="btn btn-primary btn-small"
+              disabled={reflectionLoading}
+              onClick={() => void handleGenerateReflection(true, rangeDays)}
+            >
+              {reflectionLoading
+                ? 'Analyzing...'
+                : reflection
+                  ? 'Refresh reflection'
+                  : 'Generate reflection'}
+            </button>
+          </div>
+        </div>
+
+        {reflectionLoading && (
+          <div className="alert alert-info" role="status" aria-live="polite">
+            Generating your {rangeDays}-day reflection with DeepSeek AI...
+          </div>
+        )}
+
+        {reflectionError && (
+          <div className="alert alert-error" role="alert">
+            <div>{reflectionError}</div>
+            <div className="btn-row" style={{ marginTop: 8 }}>
+              <button
+                type="button"
+                className="btn btn-small"
+                onClick={() => void handleGenerateReflection(false, rangeDays)}
+              >
+                Use local reflection
+              </button>
+            </div>
+          </div>
+        )}
+
+        {reflection && !reflectionLoading && (
+          <div>
+            {reflection.fallbackUsed && reflection.aiError && (
+              <div className="alert alert-warn">
+                <strong>DeepSeek unavailable:</strong> {reflection.aiError}
+              </div>
+            )}
+            <div style={{ fontWeight: 700, fontSize: '1rem', marginBottom: 6 }}>
+              {reflection.headline}
+            </div>
+            <p className="section-lead" style={{ marginBottom: 10 }}>
+              {reflection.summary}
+            </p>
+            <ul className="clean-list" style={{ marginBottom: 14 }}>
+              {reflection.patterns.map((p, idx) => (
+                <li key={idx}>{p}</li>
+              ))}
+            </ul>
+            <div className="preview-box" style={{ marginBottom: 0 }}>
+              <div className="btn-row" style={{ justifyContent: 'space-between' }}>
+                <div>
+                  <span className="muted" style={{ display: 'block', marginBottom: 2 }}>
+                    Suggested {reflection.actionCategory} adjustment
+                  </span>
+                  <strong>{reflection.suggestedAdjustment}</strong>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-small"
+                  disabled={savingAdjustment || adjustmentSaved}
+                  onClick={() => void handleAddAdjustmentToToday()}
+                >
+                  {adjustmentSaved
+                    ? 'Added to Today'
+                    : savingAdjustment
+                      ? 'Adding...'
+                      : '+ Add to Today’s Plan'}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </section>
 
       <div className="grid-2" style={{ marginBottom: 18 }}>
         <section className="card" style={{ marginBottom: 0 }}>

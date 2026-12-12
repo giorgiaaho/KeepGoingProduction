@@ -1,9 +1,13 @@
 import type {
+  ActionCategory,
   ActionOutcome,
   CoachDailyOverrideChoice,
   CoachDefaultTone,
+  DailyInsightContent,
   HelpfulnessRating,
   MovementOutcome,
+  PlanAlignmentContent,
+  ProgressReflectionContent,
   StructuredGuidance,
 } from './types.js';
 
@@ -217,5 +221,99 @@ export function validateStructuredGuidance(raw: unknown): StructuredGuidance {
     suggestedNextAction,
     requiresProfessionalFollowUp: Boolean(obj.requiresProfessionalFollowUp),
     painSafetyTriggered: Boolean(obj.painSafetyTriggered),
+  };
+}
+
+export function validateActionCategory(value: unknown): ActionCategory {
+  if (value === 'meal' || value === 'movement') {
+    return value;
+  }
+  throw new ValidationError('Invalid action category. Must be "meal" or "movement".');
+}
+
+export function validateDailyInsight(raw: unknown): DailyInsightContent {
+  if (!raw || typeof raw !== 'object') {
+    throw new ValidationError('Provider returned invalid daily insight payload.', 502);
+  }
+  const obj = raw as Record<string, unknown>;
+  const headline =
+    typeof obj.headline === 'string' ? obj.headline.trim().slice(0, 120) : '';
+  const summary =
+    typeof obj.summary === 'string' ? obj.summary.trim().slice(0, 420) : '';
+  const suggestedAction =
+    typeof obj.suggestedAction === 'string' ? obj.suggestedAction.trim().slice(0, 240) : '';
+  const actionCategory: ActionCategory =
+    obj.actionCategory === 'movement' ? 'movement' : 'meal';
+  const observations = sanitizeStringArray(obj.observations, 3, 220);
+
+  if (!headline || !summary || !suggestedAction) {
+    throw new ValidationError('Daily insight payload is missing required fields.', 502);
+  }
+
+  return {
+    headline,
+    summary,
+    observations:
+      observations.length > 0
+        ? observations
+        : ['Grounded in your saved goal and recent KeepGoing activity.'],
+    suggestedAction,
+    actionCategory,
+  };
+}
+
+export function validateProgressReflection(raw: unknown): ProgressReflectionContent {
+  if (!raw || typeof raw !== 'object') {
+    throw new ValidationError('Provider returned invalid progress reflection payload.', 502);
+  }
+  const obj = raw as Record<string, unknown>;
+  const headline = typeof obj.headline === 'string' ? obj.headline.trim().slice(0, 120) : '';
+  const summary = typeof obj.summary === 'string' ? obj.summary.trim().slice(0, 420) : '';
+  const suggestedAdjustment =
+    typeof obj.suggestedAdjustment === 'string'
+      ? obj.suggestedAdjustment.trim().slice(0, 240)
+      : '';
+  const actionCategory: ActionCategory = obj.actionCategory === 'movement' ? 'movement' : 'meal';
+  const patterns = sanitizeStringArray(obj.patterns, 3, 220);
+
+  if (!headline || !summary || !suggestedAdjustment) {
+    throw new ValidationError('Progress reflection payload is missing required fields.', 502);
+  }
+
+  return {
+    headline,
+    summary,
+    patterns:
+      patterns.length > 0
+        ? patterns
+        : ['Based on your saved check-ins, actions, and meal reviews in this date range.'],
+    suggestedAdjustment,
+    actionCategory,
+  };
+}
+
+export function validatePlanAlignment(raw: unknown): PlanAlignmentContent {
+  if (!raw || typeof raw !== 'object') {
+    throw new ValidationError('Provider returned invalid plan alignment payload.', 502);
+  }
+  const obj = raw as Record<string, unknown>;
+  const headline = typeof obj.headline === 'string' ? obj.headline.trim().slice(0, 120) : '';
+  const summary = typeof obj.summary === 'string' ? obj.summary.trim().slice(0, 420) : '';
+  const practicalTip =
+    typeof obj.practicalTip === 'string' ? obj.practicalTip.trim().slice(0, 360) : '';
+  const alignmentNotes = sanitizeStringArray(obj.alignmentNotes, 3, 220);
+
+  if (!headline || !summary || !practicalTip) {
+    throw new ValidationError('Plan alignment payload is missing required fields.', 502);
+  }
+
+  return {
+    headline,
+    summary,
+    alignmentNotes:
+      alignmentNotes.length > 0
+        ? alignmentNotes
+        : ['Reviewed against your recent check-in rhythm without inventing clinical progressions.'],
+    practicalTip,
   };
 }

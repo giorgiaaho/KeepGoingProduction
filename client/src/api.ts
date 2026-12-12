@@ -1,13 +1,18 @@
 import type {
+  ActionCategory,
   ActionOutcome,
   AppStateResponse,
   CoachDailyOverrideChoice,
   CoachDefaultTone,
+  DailyInsightResponse,
   DraftGuidanceResponse,
+  FeedbackSource,
   HealthStatus,
   HelpfulnessRating,
   MovementOutcome,
   PainStatus,
+  PlanAlignmentResponse,
+  ProgressReflectionResponse,
 } from './types';
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '');
@@ -146,6 +151,75 @@ export async function commitReviewAndAction(payload: {
       photoNote: payload.draft.photoNote,
       selectedActionText: payload.selectedActionText,
       helpfulnessRating: payload.helpfulnessRating,
+    }),
+  });
+  return parseJson(res);
+}
+
+export async function fetchDailyInsight(payload: {
+  localDate?: string;
+  useLiveDeepSeek?: boolean;
+} = {}): Promise<DailyInsightResponse> {
+  const res = await fetch(apiUrl('/api/insights/daily'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      localDate: payload.localDate || getBrowserLocalDate(),
+      useLiveDeepSeek: payload.useLiveDeepSeek ?? true,
+    }),
+  });
+  return parseJson<DailyInsightResponse>(res);
+}
+
+export async function fetchProgressReflection(payload: {
+  rangeDays: 7 | 14 | 30;
+  localDate?: string;
+  useLiveDeepSeek?: boolean;
+}): Promise<ProgressReflectionResponse> {
+  const res = await fetch(apiUrl('/api/insights/progress'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      rangeDays: payload.rangeDays,
+      localDate: payload.localDate || getBrowserLocalDate(),
+      useLiveDeepSeek: payload.useLiveDeepSeek ?? true,
+    }),
+  });
+  return parseJson<ProgressReflectionResponse>(res);
+}
+
+export async function fetchPlanAlignment(payload: {
+  goalText: string;
+  trainerInstructions: string;
+  exerciseRoutine: string;
+  trainerCues: string;
+  localDate?: string;
+  useLiveDeepSeek?: boolean;
+}): Promise<PlanAlignmentResponse> {
+  const res = await fetch(apiUrl('/api/insights/plan'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      ...payload,
+      localDate: payload.localDate || getBrowserLocalDate(),
+      useLiveDeepSeek: payload.useLiveDeepSeek ?? true,
+    }),
+  });
+  return parseJson<PlanAlignmentResponse>(res);
+}
+
+export async function createQuickAction(payload: {
+  category: ActionCategory;
+  text: string;
+  source: FeedbackSource;
+  localDate?: string;
+}) {
+  const res = await fetch(apiUrl('/api/actions'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      ...payload,
+      localDate: payload.localDate || getBrowserLocalDate(),
     }),
   });
   return parseJson(res);

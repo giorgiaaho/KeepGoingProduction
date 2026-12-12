@@ -27,7 +27,8 @@ const DEFAULT_TONE_LABELS: Record<CoachDefaultTone, { title: string; desc: strin
   },
 };
 
-const SAMPLE_ACTION = 'Plan one balanced meal with a protein source and vegetables for dinner.';
+const DEFAULT_SAMPLE_ACTION =
+  'Plan one balanced meal with a protein source and vegetables for dinner.';
 
 const INTRO_PREVIEWS: Record<EffectiveTone, string> = {
   balanced:
@@ -38,11 +39,16 @@ const INTRO_PREVIEWS: Record<EffectiveTone, string> = {
     'Checking in on a meal is already a win. Here is a gentle look at what supports your goal and one simple step.',
 };
 
-const ACTION_PREVIEWS: Record<EffectiveTone, string> = {
-  balanced: `Next action: ${SAMPLE_ACTION}`,
-  tough_coach: `Commit to this one step today: ${SAMPLE_ACTION}`,
-  supportive_bestie: `When you are ready, try this small step: ${SAMPLE_ACTION}`,
-};
+function formatActionPreview(tone: EffectiveTone, actionText: string): string {
+  switch (tone) {
+    case 'tough_coach':
+      return `Commit to this one step today: ${actionText}`;
+    case 'supportive_bestie':
+      return `When you are ready, try this small step: ${actionText}`;
+    case 'balanced':
+      return `Next action: ${actionText}`;
+  }
+}
 
 export function CoachView({ state, onRefresh }: CoachViewProps) {
   const [saving, setSaving] = useState(false);
@@ -78,6 +84,11 @@ export function CoachView({ state, onRefresh }: CoachViewProps) {
 
   const isOverrideSelected = (tone: EffectiveTone) =>
     state.overrideActive && state.effectiveTone === tone;
+
+  const latestPersonalAction = [...state.actions]
+    .reverse()
+    .find((a) => !a.isDemoSample)?.text;
+  const previewAction = latestPersonalAction || DEFAULT_SAMPLE_ACTION;
 
   return (
     <div>
@@ -159,7 +170,8 @@ export function CoachView({ state, onRefresh }: CoachViewProps) {
             <strong>Sample intro:</strong> {INTRO_PREVIEWS[state.effectiveTone]}
           </div>
           <div>
-            <strong>Sample action framing:</strong> {ACTION_PREVIEWS[state.effectiveTone]}
+            <strong>Sample action framing:</strong>{' '}
+            {formatActionPreview(state.effectiveTone, previewAction)}
           </div>
         </div>
       </section>
@@ -167,7 +179,10 @@ export function CoachView({ state, onRefresh }: CoachViewProps) {
       <section className="card">
         <h3>Style Comparison</h3>
         <p className="muted" style={{ margin: '0 0 12px' }}>
-          Same underlying action across all three coaching styles: <em>&ldquo;{SAMPLE_ACTION}&rdquo;</em>
+          {latestPersonalAction
+            ? 'Showing your latest saved action across all three coaching styles: '
+            : 'Same underlying action across all three coaching styles: '}
+          <em>&ldquo;{previewAction}&rdquo;</em>
         </p>
         {(['balanced', 'tough_coach', 'supportive_bestie'] as EffectiveTone[]).map((tone) => {
           const active = state.effectiveTone === tone;
@@ -189,7 +204,7 @@ export function CoachView({ state, onRefresh }: CoachViewProps) {
                 <span className="muted">Intro:</span> {INTRO_PREVIEWS[tone]}
               </div>
               <div>
-                <span className="muted">Action:</span> {ACTION_PREVIEWS[tone]}
+                <span className="muted">Action:</span> {formatActionPreview(tone, previewAction)}
               </div>
             </div>
           );
