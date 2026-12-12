@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: keepgoing-api
+    runtime: node
+    plan: free
+    buildCommand: npm install --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: HOST
+        value: 0.0.0.0
+      - key: KEEPGOING_LIVE_GEMINI
+        value: "false"
+      - key: CORS_ORIGIN
+        sync: false

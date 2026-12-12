@@ -39,10 +39,7 @@ export interface AppConfig {
 }
 
 export function isHostedEnvironment(): boolean {
-  return (
-    process.env.NODE_ENV === 'production' ||
-    Boolean(process.env.RAILWAY_ENVIRONMENT || process.env.RAILWAY_PROJECT_ID)
-  );
+  return process.env.NODE_ENV === 'production' || process.env.RENDER === 'true';
 }
 
 export function loadConfig(overrides: Partial<AppConfig> = {}): AppConfig {
@@ -62,12 +59,9 @@ export function loadConfig(overrides: Partial<AppConfig> = {}): AppConfig {
   const liveFlag = (process.env.KEEPGOING_LIVE_GEMINI || '').trim().toLowerCase() === 'true';
   const rawKey = (process.env.GEMINI_API_KEY || '').trim();
   const model = (process.env.GEMINI_MODEL || 'gemini-2.5-flash').trim() || 'gemini-2.5-flash';
-  const railwayVolumeMount = (process.env.RAILWAY_VOLUME_MOUNT_PATH || '').trim();
   const dataFile = process.env.KEEPGOING_DATA_FILE
     ? path.resolve(process.env.KEEPGOING_DATA_FILE)
-    : railwayVolumeMount
-      ? path.join(railwayVolumeMount, 'keepgoing.json')
-      : path.join(PROJECT_ROOT, 'data', 'keepgoing.json');
+    : path.join(PROJECT_ROOT, 'data', 'keepgoing.json');
 
   return {
     port: Number.isFinite(port) && port > 0 ? port : 3001,
