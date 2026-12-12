@@ -22,6 +22,10 @@ interface TodayViewProps {
   health: HealthStatus | null;
   onRefresh: () => Promise<void>;
   onGoToDashboard: () => void;
+  initialTab?: 'meals' | 'movement';
+  initialMealSlot?: string;
+  focusSection?: 'checkin';
+  navNonce?: number;
 }
 
 const TONE_LABELS: Record<EffectiveTone, string> = {
@@ -49,17 +53,35 @@ function cleanScenarioLabel(label: string): string {
   return label.replace(/\s*\(Demo scenario\)\s*/gi, '').trim();
 }
 
-export function TodayView({ state, health, onRefresh, onGoToDashboard }: TodayViewProps) {
-  const [activeTab, setActiveTab] = useState<'meals' | 'movement'>('meals');
+export function TodayView({
+  state,
+  health,
+  onRefresh,
+  onGoToDashboard,
+  initialTab,
+  initialMealSlot,
+  focusSection,
+  navNonce = 0,
+}: TodayViewProps) {
+  const [activeTab, setActiveTab] = useState<'meals' | 'movement'>(initialTab ?? 'meals');
 
   // Meals state
   const [demoScenarioId, setDemoScenarioId] = useState<string>('');
-  const [mealSlot, setMealSlot] = useState<string>('');
+  const [mealSlot, setMealSlot] = useState<string>(initialMealSlot ?? '');
   const [mealTiming, setMealTiming] = useState<'already_eaten' | 'planned_meal'>('already_eaten');
   const [mealDescription, setMealDescription] = useState('');
   const [confirmedFoods, setConfirmedFoods] = useState('');
   const [photoFile, setPhotoFile] = useState<File | null>(null);
   const [photoError, setPhotoError] = useState<string | null>(null);
+  const [useLiveDeepSeek, setUseLiveDeepSeek] = useState<boolean>(
+    Boolean(health?.liveDeepSeekEnabled)
+  );
+
+  useEffect(() => {
+    if (health?.liveDeepSeekEnabled) {
+      setUseLiveDeepSeek(true);
+    }
+  }, [health?.liveDeepSeekEnabled]);
 
   // Movement exercise-plan state
   const [exerciseRoutine, setExerciseRoutine] = useState(state.currentGoal.exerciseRoutine);
@@ -92,6 +114,20 @@ export function TodayView({ state, health, onRefresh, onGoToDashboard }: TodayVi
   const [checkInMessage, setCheckInMessage] = useState<string | null>(
     todayCheckIn?.eveningCoachMessage ?? null
   );
+
+  useEffect(() => {
+    if (navNonce === 0) return;
+    if (initialTab) setActiveTab(initialTab);
+    if (initialMealSlot !== undefined) setMealSlot(initialMealSlot);
+    if (focusSection === 'checkin') {
+      requestAnimationFrame(() => {
+        document.getElementById('evening-checkin-section')?.scrollIntoView({
+          behavior: 'smooth',
+          block: 'start',
+        });
+      });
+    }
+  }, [navNonce, initialTab, initialMealSlot, focusSection]);
 
   useEffect(() => {
     setExerciseRoutine(state.currentGoal.exerciseRoutine);
@@ -159,7 +195,7 @@ export function TodayView({ state, health, onRefresh, onGoToDashboard }: TodayVi
     setPhotoFile(file);
   }
 
-  async function runMealRequest() {
+  async function runMealRequest(forceLocal = false) {
     setLoadingDraft(true);
     setReviewError(null);
     setStatusMessage(null);
@@ -172,6 +208,7 @@ export function TodayView({ state, health, onRefresh, onGoToDashboard }: TodayVi
         demoScenarioId,
         photo: photoFile,
         useLiveGemini: false,
+        useLiveDeepSeek: forceLocal ? false : Boolean(health?.liveDeepSeekEnabled && useLiveDeepSeek),
       });
       setDraft(response);
       setEditableAction(response.guidance.suggestedNextAction);
@@ -192,10 +229,10 @@ export function TodayView({ state, health, onRefresh, onGoToDashboard }: TodayVi
 
   async function handleMealSubmit(e: FormEvent) {
     e.preventDefault();
-    await runMealRequest();
+    await runMealRequest(false);
   }
 
-  async function runExerciseRequest() {
+  async function runExerciseRequest(forceLocal = false) {
     setLoadingDraft(true);
     setReviewError(null);
     setStatusMessage(null);
@@ -207,6 +244,7 @@ export function TodayView({ state, health, onRefresh, onGoToDashboard }: TodayVi
         painStatus,
         painNote,
         useLiveGemini: false,
+        useLiveDeepSeek: forceLocal ? false : Boolean(health?.liveDeepSeekEnabled && useLiveDeepSeek),
       });
       setDraft(response);
       setEditableAction(response.guidance.suggestedNextAction);
@@ -220,7 +258,7 @@ export function TodayView({ state, health, onRefresh, onGoToDashboard }: TodayVi
 
   async function handleExerciseSubmit(e: FormEvent) {
     e.preventDefault();
-    await runExerciseRequest();
+    await runExerciseRequest(false);
   }
 
   async function handleCommitDraft() {
@@ -420,6 +458,21 @@ export function TodayView({ state, health, onRefresh, onGoToDashboard }: TodayVi
               )}
             </div>
 
+            {health?.liveDeepSeekEnabled && (
+              <div className="preview-box" style={{ padding: '10px 14px', marginBottom: 14 }}>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, margin: 0, cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={useLiveDeepSeek}
+                    onChange={(e) => setUseLiveDeepSeek(e.target.checked)}
+                  />
+                  <span>
+                    <strong>DeepSeek AI ({health.deepSeekModel ?? 'deepseek-chat'})</strong> — personalized guidance
+                  </span>
+                </label>
+              </div>
+            )}
+
             <button type="submit" className="btn btn-primary" disabled={loadingDraft}>
               {loadingDraft ? 'Reviewing meal...' : 'Get Meal Guidance'}
             </button>
@@ -507,6 +560,21 @@ export function TodayView({ state, health, onRefresh, onGoToDashboard }: TodayVi
               </div>
             </div>
 
+            {health?.liveDeepSeekEnabled && painStatus === 'none' && (
+              <div className="preview-box" style={{ padding: '10px 14px', marginBottom: 14 }}>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, margin: 0, cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={useLiveDeepSeek}
+                    onChange={(e) => setUseLiveDeepSeek(e.target.checked)}
+                  />
+                  <span>
+                    <strong>DeepSeek AI ({health.deepSeekModel ?? 'deepseek-chat'})</strong> — personalized routine review
+                  </span>
+                </label>
+              </div>
+            )}
+
             <button type="submit" className="btn btn-primary" disabled={loadingDraft}>
               {loadingDraft ? 'Reviewing plan...' : 'Review Exercise Plan'}
             </button>
@@ -514,7 +582,23 @@ export function TodayView({ state, health, onRefresh, onGoToDashboard }: TodayVi
         </section>
       )}
 
-      {reviewError && <div className="alert alert-error">{reviewError}</div>}
+      {reviewError && (
+        <div className="alert alert-error">
+          <div>{reviewError}</div>
+          {health?.liveDeepSeekEnabled && useLiveDeepSeek && (
+            <button
+              type="button"
+              className="btn btn-small"
+              style={{ marginTop: 10 }}
+              onClick={() =>
+                activeTab === 'meals' ? runMealRequest(true) : runExerciseRequest(true)
+              }
+            >
+              Continue with local guidance
+            </button>
+          )}
+        </div>
+      )}
 
       {draft && (
         <section className="card" aria-label="Guidance Review">
@@ -526,6 +610,11 @@ export function TodayView({ state, health, onRefresh, onGoToDashboard }: TodayVi
               </p>
             </div>
             <div className="badge-row">
+              {draft.source === 'deepseek' && (
+                <span className="badge badge-live">
+                  DeepSeek ({draft.model ?? 'deepseek-chat'})
+                </span>
+              )}
               <span className="badge badge-accent">
                 Coach: {TONE_LABELS[draft.effectiveTone]}
               </span>
@@ -712,7 +801,7 @@ export function TodayView({ state, health, onRefresh, onGoToDashboard }: TodayVi
         )}
       </section>
 
-      <section className="card">
+      <section id="evening-checkin-section" className="card">
         <div className="card-header">
           <div>
             <h2>Evening Check-In</h2>

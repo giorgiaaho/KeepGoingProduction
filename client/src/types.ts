@@ -8,7 +8,7 @@ export type CoachDailyOverrideChoice =
   | 'be_gentle';
 export type EffectiveTone = 'balanced' | 'tough_coach' | 'supportive_bestie';
 export type ReviewType = 'meal' | 'exercise_plan';
-export type FeedbackSource = 'demo_template' | 'gemini';
+export type FeedbackSource = 'demo_template' | 'gemini' | 'deepseek';
 export type ActionCategory = 'meal' | 'movement';
 export type ActionOutcome = 'done' | 'not_today' | 'not_recorded';
 export type MovementOutcome =
@@ -115,6 +115,10 @@ export interface DemoScenarioSummary {
 export interface HealthStatus {
   ok: boolean;
   mode: 'demo_only' | 'live_optional_available';
+  activeAiProvider?: 'deepseek' | 'gemini' | 'demo';
+  liveDeepSeekEnabled?: boolean;
+  deepSeekApiKeyConfigured?: boolean;
+  deepSeekModel?: string | null;
   liveGeminiEnabled: boolean;
   geminiApiKeyConfigured: boolean;
   geminiModel: string | null;

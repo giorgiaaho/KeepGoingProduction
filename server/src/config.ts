@@ -29,6 +29,11 @@ export interface AppConfig {
   host: string;
   corsOrigins: string[];
   dataFile: string;
+  liveDeepSeekEnabled: boolean;
+  deepSeekApiKeyConfigured: boolean;
+  deepSeekApiKey: string;
+  deepSeekModel: string;
+  deepSeekBaseUrl: string;
   liveGeminiEnabled: boolean;
   geminiApiKeyConfigured: boolean;
   geminiApiKey: string;
@@ -56,6 +61,14 @@ export function loadConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     .split(',')
     .map((origin) => origin.trim().replace(/\/+$/, ''))
     .filter(Boolean);
+  const liveDeepSeekFlag =
+    (process.env.KEEPGOING_LIVE_DEEPSEEK || '').trim().toLowerCase() === 'true';
+  const rawDeepSeekKey = (process.env.DEEPSEEK_API_KEY || '').trim();
+  const deepSeekModel = (process.env.DEEPSEEK_MODEL || 'deepseek-chat').trim() || 'deepseek-chat';
+  const deepSeekBaseUrl =
+    (process.env.DEEPSEEK_BASE_URL || 'https://api.deepseek.com').trim() ||
+    'https://api.deepseek.com';
+
   const liveFlag = (process.env.KEEPGOING_LIVE_GEMINI || '').trim().toLowerCase() === 'true';
   const rawKey = (process.env.GEMINI_API_KEY || '').trim();
   const model = (process.env.GEMINI_MODEL || 'gemini-2.5-flash').trim() || 'gemini-2.5-flash';
@@ -68,13 +81,18 @@ export function loadConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     host,
     corsOrigins,
     dataFile,
+    liveDeepSeekEnabled: liveDeepSeekFlag && rawDeepSeekKey.length > 0,
+    deepSeekApiKeyConfigured: rawDeepSeekKey.length > 0,
+    deepSeekApiKey: rawDeepSeekKey,
+    deepSeekModel,
+    deepSeekBaseUrl,
     liveGeminiEnabled: liveFlag && rawKey.length > 0,
     geminiApiKeyConfigured: rawKey.length > 0,
     geminiApiKey: rawKey,
     geminiModel: model,
     maxUploadBytes: 5 * 1024 * 1024, // 5 MB limit for meal images
     maxInputChars: 1500,
-    requestTimeoutMs: 15000,
+    requestTimeoutMs: 20000,
     ...overrides,
   };
 }

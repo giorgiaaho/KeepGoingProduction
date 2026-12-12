@@ -64,9 +64,11 @@ const isEntrypoint =
 if (isEntrypoint) {
   const { app, config } = createApp();
   const server = app.listen(config.port, config.host, () => {
-    const modeLabel = config.liveGeminiEnabled
-      ? `optional live Gemini enabled (${config.geminiModel})`
-      : 'Demo mode default (no Gemini calls)';
+    const modeLabel = config.liveDeepSeekEnabled
+      ? `live DeepSeek AI enabled (${config.deepSeekModel})`
+      : config.liveGeminiEnabled
+        ? `optional live Gemini enabled (${config.geminiModel})`
+        : 'Demo mode default (no external AI calls)';
     console.log(`KeepGoing server listening at http://${config.host}:${config.port} — ${modeLabel}`);
     console.log(`Local JSON data file: ${config.dataFile}`);
   });

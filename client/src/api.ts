@@ -79,6 +79,7 @@ export async function requestMealReview(payload: {
   demoScenarioId: string;
   photo: File | null;
   useLiveGemini: boolean;
+  useLiveDeepSeek?: boolean;
 }): Promise<DraftGuidanceResponse> {
   const form = new FormData();
   form.append('mealDescription', payload.mealDescription);
@@ -87,6 +88,9 @@ export async function requestMealReview(payload: {
   form.append('mealSlot', payload.mealSlot);
   form.append('demoScenarioId', payload.demoScenarioId);
   form.append('useLiveGemini', String(payload.useLiveGemini));
+  if (payload.useLiveDeepSeek !== undefined) {
+    form.append('useLiveDeepSeek', String(payload.useLiveDeepSeek));
+  }
   form.append('localDate', getBrowserLocalDate());
   if (payload.photo) {
     form.append('photo', payload.photo);
@@ -106,6 +110,7 @@ export async function requestExerciseReview(payload: {
   painStatus: PainStatus;
   painNote: string;
   useLiveGemini: boolean;
+  useLiveDeepSeek?: boolean;
 }): Promise<DraftGuidanceResponse> {
   const res = await fetch(apiUrl('/api/reviews/exercise'), {
     method: 'POST',

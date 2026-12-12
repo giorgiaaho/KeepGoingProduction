@@ -4,6 +4,7 @@ import multer from 'multer';
 import type { AppConfig } from '../config.js';
 import type { JsonFileStore } from '../storage.js';
 import { DEMO_MEAL_SCENARIOS, DemoFeedbackAdapter } from '../adapters/demoAdapter.js';
+import { DeepSeekFeedbackAdapter } from '../adapters/deepseekAdapter.js';
 import { GeminiFeedbackAdapter } from '../adapters/geminiAdapter.js';
 import type {
   ActionCategory,
@@ -42,6 +43,14 @@ import {
 export function createApiRouter(config: AppConfig, store: JsonFileStore): express.Router {
   const router = express.Router();
   const demoAdapter = new DemoFeedbackAdapter();
+  const deepSeekAdapter = config.liveDeepSeekEnabled
+    ? new DeepSeekFeedbackAdapter(
+        config.deepSeekApiKey,
+        config.deepSeekModel,
+        config.deepSeekBaseUrl,
+        config.requestTimeoutMs
+      )
+    : null;
   const geminiAdapter = config.liveGeminiEnabled
     ? new GeminiFeedbackAdapter(config.geminiApiKey, config.geminiModel, config.requestTimeoutMs)
     : null;
@@ -54,21 +63,34 @@ export function createApiRouter(config: AppConfig, store: JsonFileStore): expres
     },
   });
 
-  function resolveProviderMode(requestedLive: boolean): {
-    useLive: boolean;
-    warning?: string;
+  function resolveProvider(options: {
+    requestedDeepSeek: boolean;
+    requestedGemini: boolean;
+  }): {
+    provider: DemoFeedbackAdapter | DeepSeekFeedbackAdapter | GeminiFeedbackAdapter;
+    error?: string;
   } {
-    if (!requestedLive) {
-      return { useLive: false };
-    }
-    if (!config.liveGeminiEnabled || !geminiAdapter) {
+    if (options.requestedDeepSeek) {
+      if (config.liveDeepSeekEnabled && deepSeekAdapter) {
+        return { provider: deepSeekAdapter };
+      }
       return {
-        useLive: false,
-        warning:
+        provider: demoAdapter,
+        error:
+          'Live DeepSeek is disabled (no verified key/live setting configured on this server). Continuing in Demo mode.',
+      };
+    }
+    if (options.requestedGemini) {
+      if (config.liveGeminiEnabled && geminiAdapter) {
+        return { provider: geminiAdapter };
+      }
+      return {
+        provider: demoAdapter,
+        error:
           'Live Gemini is disabled (no verified key/live setting configured on this server). Continuing in Demo mode.',
       };
     }
-    return { useLive: true };
+    return { provider: demoAdapter };
   }
 
   function currentSnapshot(goal: GoalPlanVersion): GoalPlanSnapshot {
@@ -82,9 +104,18 @@ export function createApiRouter(config: AppConfig, store: JsonFileStore): expres
   }
 
   router.get('/health', (_req, res) => {
+    const anyLive = config.liveDeepSeekEnabled || config.liveGeminiEnabled;
     res.json({
       ok: true,
-      mode: config.liveGeminiEnabled ? 'live_optional_available' : 'demo_only',
+      mode: anyLive ? 'live_optional_available' : 'demo_only',
+      activeAiProvider: config.liveDeepSeekEnabled
+        ? 'deepseek'
+        : config.liveGeminiEnabled
+          ? 'gemini'
+          : 'demo',
+      liveDeepSeekEnabled: config.liveDeepSeekEnabled,
+      deepSeekApiKeyConfigured: config.deepSeekApiKeyConfigured,
+      deepSeekModel: config.liveDeepSeekEnabled ? config.deepSeekModel : null,
       liveGeminiEnabled: config.liveGeminiEnabled,
       geminiApiKeyConfigured: config.geminiApiKeyConfigured,
       geminiModel: config.liveGeminiEnabled ? config.geminiModel : null,
@@ -227,7 +258,12 @@ export function createApiRouter(config: AppConfig, store: JsonFileStore): expres
         );
       }
 
-      const requestedLive =
+      const requestedDeepSeek =
+        body.useLiveDeepSeek === true ||
+        body.useLiveDeepSeek === 'true' ||
+        body.useLiveAI === true ||
+        body.useLiveAI === 'true';
+      const requestedGemini =
         body.useLiveGemini === true || body.useLiveGemini === 'true';
 
       const storeState = await store.read();
@@ -239,15 +275,12 @@ export function createApiRouter(config: AppConfig, store: JsonFileStore): expres
           : getLocalDateString();
       const toneState = resolveEffectiveTone(storeState.coachSettings, localDate);
 
-      const { useLive, warning } = resolveProviderMode(requestedLive);
-      if (requestedLive && !useLive) {
-        throw new ValidationError(
-          warning || 'Live Gemini is not configured on this server. Run in Demo mode instead.',
-          400
-        );
+      const resolved = resolveProvider({ requestedDeepSeek, requestedGemini });
+      if (resolved.error) {
+        throw new ValidationError(resolved.error, 400);
       }
 
-      const provider = useLive && geminiAdapter ? geminiAdapter : demoAdapter;
+      const provider = resolved.provider;
       const output = await provider.reviewMeal({
         mealDescription,
         confirmedFoods,
@@ -316,7 +349,12 @@ export function createApiRouter(config: AppConfig, store: JsonFileStore): expres
         );
       }
 
-      const requestedLive =
+      const requestedDeepSeek =
+        body.useLiveDeepSeek === true ||
+        body.useLiveDeepSeek === 'true' ||
+        body.useLiveAI === true ||
+        body.useLiveAI === 'true';
+      const requestedGemini =
         body.useLiveGemini === true || body.useLiveGemini === 'true';
 
       const storeState = await store.read();
@@ -328,21 +366,16 @@ export function createApiRouter(config: AppConfig, store: JsonFileStore): expres
           : getLocalDateString();
       const toneState = resolveEffectiveTone(storeState.coachSettings, localDate);
 
-      const { useLive, warning } = resolveProviderMode(requestedLive);
-      if (requestedLive && !useLive && painStatus === 'none') {
-        throw new ValidationError(
-          warning || 'Live Gemini is not configured on this server. Run in Demo mode instead.',
-          400
-        );
+      // Pain gate is enforced strictly before any external AI provider check or call.
+      let provider: DemoFeedbackAdapter | DeepSeekFeedbackAdapter | GeminiFeedbackAdapter =
+        demoAdapter;
+      if (painStatus === 'none') {
+        const resolved = resolveProvider({ requestedDeepSeek, requestedGemini });
+        if (resolved.error) {
+          throw new ValidationError(resolved.error, 400);
+        }
+        provider = resolved.provider;
       }
-
-      // Pain gate is enforced in both adapters before any model call.
-      const provider =
-        painStatus !== 'none'
-          ? demoAdapter
-          : useLive && geminiAdapter
-            ? geminiAdapter
-            : demoAdapter;
 
       const output = await provider.reviewExercisePlan({
         exerciseRoutine: exerciseRoutine || currentGoal.exerciseRoutine,
@@ -396,7 +429,12 @@ export function createApiRouter(config: AppConfig, store: JsonFileStore): expres
         throw new ValidationError('Invalid reviewType.');
       }
 
-      const source: FeedbackSource = body.source === 'gemini' ? 'gemini' : 'demo_template';
+      const source: FeedbackSource =
+        body.source === 'deepseek'
+          ? 'deepseek'
+          : body.source === 'gemini'
+            ? 'gemini'
+            : 'demo_template';
       const model = typeof body.model === 'string' && body.model.trim() ? body.model.trim() : null;
       const inputSummary = requireNonEmptyText(body.inputSummary, 'Input summary', 600);
       const selectedActionText = requireNonEmptyText(body.selectedActionText, 'Next action', 320);

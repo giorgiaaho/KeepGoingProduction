@@ -25,6 +25,9 @@ test('Smoke 1: Clean start without key completes Demo review -> editable action 
 
   const s1 = await startTestServer({
     dataFile,
+    liveDeepSeekEnabled: false,
+    deepSeekApiKeyConfigured: false,
+    deepSeekApiKey: '',
     liveGeminiEnabled: false,
     geminiApiKeyConfigured: false,
     geminiApiKey: '',
@@ -308,6 +311,9 @@ test('Smoke 5: Missing/invalid API configuration keeps Demo mode usable with tru
   const dataFile = path.join(tmpDir, 'keepgoing.json');
   const s = await startTestServer({
     dataFile,
+    liveDeepSeekEnabled: false,
+    deepSeekApiKeyConfigured: false,
+    deepSeekApiKey: '',
     liveGeminiEnabled: false,
     geminiApiKeyConfigured: false,
     geminiApiKey: '',
