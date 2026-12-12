@@ -5,6 +5,23 @@ import { loadConfig, PROJECT_ROOT, type AppConfig } from './config.js';
 import { JsonFileStore } from './storage.js';
 import { createApiRouter } from './routes/api.js';
 
+function isCorsOriginAllowed(origin: string, config: AppConfig): boolean {
+  const normalized = origin.replace(/\/+$/, '');
+  if (config.corsOrigins.includes('*') || config.corsOrigins.includes(normalized)) {
+    return true;
+  }
+  const isHostedProduction =
+    process.env.NODE_ENV === 'production' || process.env.RENDER === 'true';
+  if (
+    config.corsOrigins.length === 0 &&
+    isHostedProduction &&
+    /^https:\/\/[a-z0-9-]+\.vercel\.app$/i.test(normalized)
+  ) {
+    return true;
+  }
+  return false;
+}
+
 export function createApp(overrides: Partial<AppConfig> = {}): {
   app: express.Express;
   config: AppConfig;
@@ -15,6 +32,20 @@ export function createApp(overrides: Partial<AppConfig> = {}): {
   const app = express();
 
   app.disable('x-powered-by');
+  app.use('/api', (req, res, next) => {
+    const origin = req.headers.origin;
+    if (origin && isCorsOriginAllowed(origin, config)) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+      res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PATCH,DELETE,OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    }
+    if (req.method === 'OPTIONS') {
+      res.status(204).end();
+      return;
+    }
+    next();
+  });
   app.use(express.json({ limit: '256kb' }));
   app.use('/api', createApiRouter(config, store));
 

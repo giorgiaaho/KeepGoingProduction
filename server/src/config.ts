@@ -27,6 +27,7 @@ dotenv.config({ path: path.join(PROJECT_ROOT, '.env') });
 export interface AppConfig {
   port: number;
   host: string;
+  corsOrigins: string[];
   dataFile: string;
   liveGeminiEnabled: boolean;
   geminiApiKeyConfigured: boolean;
@@ -39,9 +40,19 @@ export interface AppConfig {
 
 export function loadConfig(overrides: Partial<AppConfig> = {}): AppConfig {
   const port = Number(process.env.PORT || 3001);
-  const host = process.env.HOST === '127.0.0.1' || process.env.HOST === 'localhost'
-    ? process.env.HOST
-    : '127.0.0.1';
+  const isHostedProduction =
+    process.env.NODE_ENV === 'production' || process.env.RENDER === 'true';
+  const rawHost = (process.env.HOST || '').trim();
+  const host =
+    rawHost === '0.0.0.0' || rawHost === '127.0.0.1' || rawHost === 'localhost'
+      ? rawHost
+      : isHostedProduction
+        ? '0.0.0.0'
+        : '127.0.0.1';
+  const corsOrigins = (process.env.CORS_ORIGIN || '')
+    .split(',')
+    .map((origin) => origin.trim().replace(/\/+$/, ''))
+    .filter(Boolean);
   const liveFlag = (process.env.KEEPGOING_LIVE_GEMINI || '').trim().toLowerCase() === 'true';
   const rawKey = (process.env.GEMINI_API_KEY || '').trim();
   const model = (process.env.GEMINI_MODEL || 'gemini-2.5-flash').trim() || 'gemini-2.5-flash';
@@ -52,6 +63,7 @@ export function loadConfig(overrides: Partial<AppConfig> = {}): AppConfig {
   return {
     port: Number.isFinite(port) && port > 0 ? port : 3001,
     host,
+    corsOrigins,
     dataFile,
     liveGeminiEnabled: liveFlag && rawKey.length > 0,
     geminiApiKeyConfigured: rawKey.length > 0,

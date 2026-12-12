@@ -10,6 +10,12 @@ import type {
   PainStatus,
 } from './types';
 
+const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '');
+
+function apiUrl(routePath: string): string {
+  return `${API_BASE}${routePath}`;
+}
+
 async function parseJson<T>(res: Response): Promise<T> {
   const data = (await res.json().catch(() => ({}))) as T & { error?: string };
   if (!res.ok) {
@@ -26,12 +32,12 @@ export function getBrowserLocalDate(date: Date = new Date()): string {
 }
 
 export async function fetchHealth(): Promise<HealthStatus> {
-  const res = await fetch('/api/health');
+  const res = await fetch(apiUrl('/api/health'));
   return parseJson<HealthStatus>(res);
 }
 
 export async function fetchAppState(localDate = getBrowserLocalDate()): Promise<AppStateResponse> {
-  const res = await fetch(`/api/state?localDate=${encodeURIComponent(localDate)}`);
+  const res = await fetch(apiUrl(`/api/state?localDate=${encodeURIComponent(localDate)}`));
   return parseJson<AppStateResponse>(res);
 }
 
@@ -41,7 +47,7 @@ export async function saveGoalPlan(payload: {
   exerciseRoutine: string;
   trainerCues: string;
 }) {
-  const res = await fetch('/api/goal', {
+  const res = await fetch(apiUrl('/api/goal'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
@@ -54,7 +60,7 @@ export async function saveCoachTone(payload: {
   dailyOverride?: CoachDailyOverrideChoice;
   localDate?: string;
 }) {
-  const res = await fetch('/api/coach-tone', {
+  const res = await fetch(apiUrl('/api/coach-tone'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -86,7 +92,7 @@ export async function requestMealReview(payload: {
     form.append('photo', payload.photo);
   }
 
-  const res = await fetch('/api/reviews/meal', {
+  const res = await fetch(apiUrl('/api/reviews/meal'), {
     method: 'POST',
     body: form,
   });
@@ -101,7 +107,7 @@ export async function requestExerciseReview(payload: {
   painNote: string;
   useLiveGemini: boolean;
 }): Promise<DraftGuidanceResponse> {
-  const res = await fetch('/api/reviews/exercise', {
+  const res = await fetch(apiUrl('/api/reviews/exercise'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -117,7 +123,7 @@ export async function commitReviewAndAction(payload: {
   selectedActionText: string;
   helpfulnessRating: HelpfulnessRating;
 }) {
-  const res = await fetch('/api/reviews/commit', {
+  const res = await fetch(apiUrl('/api/reviews/commit'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -141,7 +147,7 @@ export async function commitReviewAndAction(payload: {
 }
 
 export async function updateActionOutcome(id: string, outcome: ActionOutcome) {
-  const res = await fetch(`/api/actions/${encodeURIComponent(id)}`, {
+  const res = await fetch(apiUrl(`/api/actions/${encodeURIComponent(id)}`), {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ outcome }),
@@ -150,7 +156,7 @@ export async function updateActionOutcome(id: string, outcome: ActionOutcome) {
 }
 
 export async function updateReviewHelpfulness(id: string, helpfulnessRating: HelpfulnessRating) {
-  const res = await fetch(`/api/reviews/${encodeURIComponent(id)}/helpfulness`, {
+  const res = await fetch(apiUrl(`/api/reviews/${encodeURIComponent(id)}/helpfulness`), {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ helpfulnessRating }),
@@ -163,7 +169,7 @@ export async function saveEveningCheckIn(payload: {
   motivationRating: 1 | 2 | 3 | 4 | 5 | null;
   eveningNote: string;
 }) {
-  const res = await fetch('/api/checkins', {
+  const res = await fetch(apiUrl('/api/checkins'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -175,14 +181,14 @@ export async function saveEveningCheckIn(payload: {
 }
 
 export async function deleteRecord(kind: 'review' | 'action' | 'checkin', id: string) {
-  const res = await fetch(`/api/records/${kind}/${encodeURIComponent(id)}`, {
+  const res = await fetch(apiUrl(`/api/records/${kind}/${encodeURIComponent(id)}`), {
     method: 'DELETE',
   });
   return parseJson(res);
 }
 
 export async function toggleDemoSamples(action: 'load' | 'clear') {
-  const res = await fetch('/api/demo-samples', {
+  const res = await fetch(apiUrl('/api/demo-samples'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ action }),
@@ -191,7 +197,7 @@ export async function toggleDemoSamples(action: 'load' | 'clear') {
 }
 
 export async function resetLocalData() {
-  const res = await fetch('/api/reset', {
+  const res = await fetch(apiUrl('/api/reset'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ confirmReset: 'RESET_LOCAL_DATA' }),

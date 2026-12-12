@@ -4,6 +4,9 @@
   "private": true,
   "description": "KeepGoing Week 7 local wellness prototype (React + Vite + Express + local JSON storage)",
   "type": "module",
+  "engines": {
+    "node": ">=20.0.0"
+  },
   "scripts": {
     "dev": "concurrently -k -n server,client -c cyan,green \"npm run dev:server\" \"npm run dev:client\"",
     "dev:server": "tsx watch server/src/index.ts",
