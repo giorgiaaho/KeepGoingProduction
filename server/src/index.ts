@@ -49,8 +49,17 @@ export function createApp(overrides: Partial<AppConfig> = {}): {
 
   const distDir = path.join(PROJECT_ROOT, 'dist');
   if (isHostedEnvironment() && fs.existsSync(distDir)) {
-    app.use(express.static(distDir));
+    app.use(
+      express.static(distDir, {
+        setHeaders: (res, filePath) => {
+          if (filePath.endsWith('index.html')) {
+            res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+          }
+        },
+      })
+    );
     app.get(/^(?!\/api\/).*/, (_req, res) => {
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }
@@ -75,6 +84,8 @@ if (isEntrypoint) {
 
   const shutdown = () => {
     server.close(() => process.exit(0));
+    server.closeIdleConnections?.();
+    setTimeout(() => process.exit(0), 3000).unref();
   };
   process.on('SIGTERM', shutdown);
   process.on('SIGINT', shutdown);

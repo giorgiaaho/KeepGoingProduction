@@ -31,10 +31,8 @@ import { ProgressRing } from './ProgressRing';
 import { WeeklyProgressChart } from './WeeklyProgressChart';
 
 export interface HomeNavigationRequest {
-  page: 'home' | 'today' | 'dashboard' | 'plan' | 'coach';
-  todayTab?: 'meals' | 'movement';
+  page: 'home' | 'nutrition' | 'activity' | 'habits' | 'progress' | 'insights' | 'plan';
   mealSlot?: string;
-  focusSection?: 'checkin';
 }
 
 interface HomeViewProps {
@@ -322,7 +320,7 @@ export function HomeView({ state, onRefresh, onNavigate }: HomeViewProps) {
             <button
               type="button"
               className="wl-btn wl-btn-primary"
-              onClick={() => onNavigate({ page: 'today', todayTab: 'meals' })}
+              onClick={() => onNavigate({ page: 'nutrition' })}
             >
               <UtensilsIcon size={16} />
               <span>Log a meal</span>
@@ -330,9 +328,7 @@ export function HomeView({ state, onRefresh, onNavigate }: HomeViewProps) {
             <button
               type="button"
               className="wl-btn wl-btn-surface"
-              onClick={() =>
-                onNavigate({ page: 'today', todayTab: 'meals', focusSection: 'checkin' })
-              }
+              onClick={() => onNavigate({ page: 'habits' })}
             >
               <MoonIcon size={16} />
               <span>{todayCheckIn ? 'Update evening check-in' : 'Evening check-in'}</span>
@@ -458,9 +454,9 @@ export function HomeView({ state, onRefresh, onNavigate }: HomeViewProps) {
               <button
                 type="button"
                 className="wl-link-btn"
-                onClick={() => onNavigate({ page: 'today', todayTab: 'meals' })}
+                onClick={() => onNavigate({ page: 'nutrition' })}
               >
-                <span>Open meal log</span>
+                <span>Open Nutrition</span>
                 <ChevronRightIcon size={16} />
               </button>
             </div>
@@ -504,9 +500,7 @@ export function HomeView({ state, onRefresh, onNavigate }: HomeViewProps) {
                       <button
                         type="button"
                         className="wl-meal-log-btn"
-                        onClick={() =>
-                          onNavigate({ page: 'today', todayTab: 'meals', mealSlot: cat.id })
-                        }
+                        onClick={() => onNavigate({ page: 'nutrition', mealSlot: cat.id })}
                       >
                         <PlusIcon size={14} />
                         <span>{latest ? 'Log another' : `Log ${cat.label.split(' ')[0]}`}</span>
@@ -539,16 +533,16 @@ export function HomeView({ state, onRefresh, onNavigate }: HomeViewProps) {
                 <button
                   type="button"
                   className="wl-btn wl-btn-ghost wl-btn-sm"
-                  onClick={() => onNavigate({ page: 'today', todayTab: 'meals' })}
+                  onClick={() => onNavigate({ page: 'nutrition' })}
                 >
                   <PlusIcon size={14} /> Meal step
                 </button>
                 <button
                   type="button"
                   className="wl-btn wl-btn-ghost wl-btn-sm"
-                  onClick={() => onNavigate({ page: 'today', todayTab: 'movement' })}
+                  onClick={() => onNavigate({ page: 'activity' })}
                 >
-                  <PlusIcon size={14} /> Movement
+                  <PlusIcon size={14} /> Activity
                 </button>
               </div>
             </div>
@@ -582,16 +576,16 @@ export function HomeView({ state, onRefresh, onNavigate }: HomeViewProps) {
                   <button
                     type="button"
                     className="wl-btn wl-btn-primary wl-btn-sm"
-                    onClick={() => onNavigate({ page: 'today', todayTab: 'meals' })}
+                    onClick={() => onNavigate({ page: 'nutrition' })}
                   >
                     Start meal check-in
                   </button>
                   <button
                     type="button"
                     className="wl-btn wl-btn-outline wl-btn-sm"
-                    onClick={() => onNavigate({ page: 'today', todayTab: 'movement' })}
+                    onClick={() => onNavigate({ page: 'activity' })}
                   >
-                    Review movement plan
+                    Review activity plan
                   </button>
                 </div>
               </div>
@@ -667,7 +661,7 @@ export function HomeView({ state, onRefresh, onNavigate }: HomeViewProps) {
               <button
                 type="button"
                 className="wl-link-btn"
-                onClick={() => onNavigate({ page: 'dashboard' })}
+                onClick={() => onNavigate({ page: 'progress' })}
               >
                 Details
               </button>
@@ -716,10 +710,10 @@ export function HomeView({ state, onRefresh, onNavigate }: HomeViewProps) {
             <button
               type="button"
               className="wl-btn wl-btn-outline wl-btn-full"
-              onClick={() => onNavigate({ page: 'today', todayTab: 'movement' })}
+              onClick={() => onNavigate({ page: 'activity' })}
             >
               <ActivityIcon size={16} />
-              <span>Check movement &amp; routine</span>
+              <span>Check activity &amp; routine</span>
             </button>
           </section>
 
@@ -872,7 +866,7 @@ export function HomeView({ state, onRefresh, onNavigate }: HomeViewProps) {
               <button
                 type="button"
                 className="wl-btn wl-btn-coach-ghost wl-btn-full"
-                onClick={() => onNavigate({ page: 'today', todayTab: 'meals' })}
+                onClick={() => onNavigate({ page: 'nutrition' })}
               >
                 <MessageCircleIcon size={15} />
                 <span>Log a meal with AI guidance</span>
@@ -880,9 +874,9 @@ export function HomeView({ state, onRefresh, onNavigate }: HomeViewProps) {
               <button
                 type="button"
                 className="wl-btn wl-btn-coach-ghost wl-btn-full"
-                onClick={() => onNavigate({ page: 'coach' })}
+                onClick={() => onNavigate({ page: 'insights' })}
               >
-                <span>Compare coaching styles</span>
+                <span>Open Insights &amp; Coach</span>
                 <ChevronRightIcon size={15} />
               </button>
             </div>

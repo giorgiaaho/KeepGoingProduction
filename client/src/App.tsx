@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useState } from 'react';
 import { fetchAppState, fetchHealth } from './api';
-import { CoachView } from './components/CoachView';
+import { ActivityView } from './components/ActivityView';
 import { DashboardView } from './components/DashboardView';
+import { HabitsView } from './components/HabitsView';
 import { HomeView, type HomeNavigationRequest } from './components/HomeView';
 import {
+  ActivityIcon,
   BarChartIcon,
   CalendarIcon,
+  CheckCircleIcon,
   CloseIcon,
   HomeIcon,
   LeafLogoIcon,
@@ -15,11 +18,12 @@ import {
   TargetIcon,
   UtensilsIcon,
 } from './components/Icons';
+import { InsightsView } from './components/InsightsView';
+import { NutritionView } from './components/NutritionView';
 import { PlanView } from './components/PlanView';
-import { TodayView } from './components/TodayView';
 import type { AppStateResponse, EffectiveTone, HealthStatus } from './types';
 
-type Page = 'home' | 'today' | 'dashboard' | 'plan' | 'coach';
+export type Page = 'home' | 'nutrition' | 'activity' | 'habits' | 'progress' | 'insights' | 'plan';
 
 const TONE_DISPLAY: Record<EffectiveTone, string> = {
   balanced: 'Balanced',
@@ -29,10 +33,12 @@ const TONE_DISPLAY: Record<EffectiveTone, string> = {
 
 const PAGE_TITLES: Record<Page, { title: string; subtitle: string }> = {
   home: { title: 'Home', subtitle: 'Your daily wellness snapshot' },
-  today: { title: 'Log Today', subtitle: 'Meals, movement, and evening reflection' },
-  dashboard: { title: 'Progress', subtitle: 'Trends, history, and activity log' },
-  plan: { title: 'My Plan', subtitle: 'Goal versions and trainer routine' },
-  coach: { title: 'Coach', subtitle: 'Tone preferences and style previews' },
+  nutrition: { title: 'Nutrition', subtitle: 'Natural meal logging and DeepSeek guidance' },
+  activity: { title: 'Activity', subtitle: 'Movement routine, trainer cues, and safety checks' },
+  habits: { title: 'Habits', subtitle: 'Daily habit steps and evening check-ins' },
+  progress: { title: 'Progress', subtitle: 'Trends, history, and AI weekly reflection' },
+  insights: { title: 'Insights', subtitle: 'Daily AI insights and coaching style' },
+  plan: { title: 'My Plan', subtitle: 'Dated goal versions and routine alignment' },
 };
 
 const NAV_ITEMS: Array<{
@@ -41,10 +47,12 @@ const NAV_ITEMS: Array<{
   Icon: typeof HomeIcon;
 }> = [
   { id: 'home', label: 'Home', Icon: HomeIcon },
-  { id: 'today', label: 'Log Today', Icon: UtensilsIcon },
-  { id: 'dashboard', label: 'Progress', Icon: BarChartIcon },
+  { id: 'nutrition', label: 'Nutrition', Icon: UtensilsIcon },
+  { id: 'activity', label: 'Activity', Icon: ActivityIcon },
+  { id: 'habits', label: 'Habits', Icon: CheckCircleIcon },
+  { id: 'progress', label: 'Progress', Icon: BarChartIcon },
+  { id: 'insights', label: 'Insights', Icon: SparklesIcon },
   { id: 'plan', label: 'My Plan', Icon: TargetIcon },
-  { id: 'coach', label: 'Coach', Icon: SparklesIcon },
 ];
 
 export function App() {
@@ -56,11 +64,9 @@ export function App() {
   const [error, setError] = useState<string | null>(null);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
-  // Deep-link hints when jumping from Home into TodayView
-  const [todayIntent, setTodayIntent] = useState<{
-    tab?: 'meals' | 'movement';
+  // Pre-selected meal slot when jumping from Home meal cards into Nutrition
+  const [nutritionIntent, setNutritionIntent] = useState<{
     mealSlot?: string;
-    focusSection?: 'checkin';
     nonce: number;
   }>({ nonce: 0 });
 
@@ -88,19 +94,15 @@ export function App() {
   }, [refresh]);
 
   function handleNavigate(req: HomeNavigationRequest) {
-    if (req.page === 'today') {
-      setTodayIntent((prev) => ({
-        tab: req.todayTab ?? 'meals',
+    if (req.page === 'nutrition' && req.mealSlot) {
+      setNutritionIntent((prev) => ({
         mealSlot: req.mealSlot,
-        focusSection: req.focusSection,
         nonce: prev.nonce + 1,
       }));
     }
     setPage(req.page);
     setMobileNavOpen(false);
-    if (req.focusSection !== 'checkin') {
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
   function handleNavSelect(target: Page) {
@@ -113,7 +115,6 @@ export function App() {
 
   return (
     <div className="wl-app">
-      {/* Mobile backdrop */}
       {mobileNavOpen && (
         <div
           className="wl-sidebar-backdrop"
@@ -162,6 +163,7 @@ export function App() {
                 aria-current={active ? 'page' : undefined}
                 onClick={() => handleNavSelect(id)}
               >
+                <span className="wl-nav-indicator" aria-hidden="true" />
                 <span className="wl-nav-icon">
                   <Icon size={19} />
                 </span>
@@ -190,7 +192,6 @@ export function App() {
 
       {/* Main Content Workspace */}
       <div className="wl-workspace">
-        {/* Compact Top Bar */}
         <header className="wl-topbar">
           <div className="wl-topbar-left">
             <button
@@ -217,8 +218,8 @@ export function App() {
                 <button
                   type="button"
                   className="wl-top-chip interactive"
-                  onClick={() => handleNavSelect('coach')}
-                  title="Change coaching tone"
+                  onClick={() => handleNavSelect('insights')}
+                  title="Open Insights & Coaching Style"
                 >
                   <SparklesIcon size={14} />
                   <span>{TONE_DISPLAY[state.effectiveTone]}</span>
@@ -291,30 +292,52 @@ export function App() {
                     onNavigate={handleNavigate}
                   />
                 )}
-                {page === 'today' && (
-                  <TodayView
+                {page === 'nutrition' && (
+                  <NutritionView
                     state={state}
                     health={health}
                     onRefresh={() => refresh(false)}
-                    onGoToDashboard={() => handleNavSelect('dashboard')}
-                    initialTab={todayIntent.tab}
-                    initialMealSlot={todayIntent.mealSlot}
-                    focusSection={todayIntent.focusSection}
-                    navNonce={todayIntent.nonce}
+                    onGoToDashboard={() => handleNavSelect('progress')}
+                    initialMealSlot={nutritionIntent.mealSlot}
+                    navNonce={nutritionIntent.nonce}
                   />
                 )}
-                {page === 'dashboard' && (
+                {page === 'activity' && (
+                  <ActivityView
+                    state={state}
+                    health={health}
+                    onRefresh={() => refresh(false)}
+                    onGoToProgress={() => handleNavSelect('progress')}
+                    onGoToPlan={() => handleNavSelect('plan')}
+                  />
+                )}
+                {page === 'habits' && (
+                  <HabitsView
+                    state={state}
+                    onRefresh={() => refresh(false)}
+                    onGoToProgress={() => handleNavSelect('progress')}
+                    onGoToNutrition={() => handleNavSelect('nutrition')}
+                    onGoToActivity={() => handleNavSelect('activity')}
+                  />
+                )}
+                {page === 'progress' && (
                   <DashboardView
                     state={state}
                     health={health}
                     onRefresh={() => refresh(false)}
                   />
                 )}
+                {page === 'insights' && (
+                  <InsightsView
+                    state={state}
+                    health={health}
+                    onRefresh={() => refresh(false)}
+                    onGoToNutrition={() => handleNavSelect('nutrition')}
+                    onGoToProgress={() => handleNavSelect('progress')}
+                  />
+                )}
                 {page === 'plan' && (
                   <PlanView state={state} onRefresh={() => refresh(false)} />
-                )}
-                {page === 'coach' && (
-                  <CoachView state={state} onRefresh={() => refresh(false)} />
                 )}
               </>
             )

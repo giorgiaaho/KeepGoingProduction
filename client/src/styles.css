@@ -212,31 +212,50 @@ button, input, textarea, select {
 }
 
 .wl-nav-item {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 12px;
   width: 100%;
-  padding: 12px 14px;
+  padding: 11px 14px;
   border: 1px solid transparent;
   border-radius: 14px;
   background: transparent;
   color: var(--text-secondary);
-  font-size: 0.94rem;
+  font-size: 0.93rem;
   font-weight: 600;
   cursor: pointer;
   text-align: left;
-  transition: background-color 0.16s ease, color 0.16s ease, transform 0.12s ease;
+  transition: background-color 0.16s ease, color 0.16s ease, transform 0.12s ease, border-color 0.16s ease;
+}
+
+.wl-nav-indicator {
+  position: absolute;
+  left: 0;
+  top: 50%;
+  transform: translateY(-50%) scaleY(0);
+  width: 3.5px;
+  height: 20px;
+  border-radius: 999px;
+  background: var(--lime);
+  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .wl-nav-item:hover {
   background: var(--bg);
   color: var(--forest);
+  transform: translateX(2px);
 }
 
 .wl-nav-item.active {
   background: var(--lime-soft);
   color: var(--forest);
   border-color: var(--lime-border);
+  font-weight: 700;
+}
+
+.wl-nav-item.active .wl-nav-indicator {
+  transform: translateY(-50%) scaleY(1);
 }
 
 .wl-nav-item.active .wl-nav-icon {
