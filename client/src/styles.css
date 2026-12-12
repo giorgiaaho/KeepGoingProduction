@@ -2322,6 +2322,484 @@ ul.clean-list li {
 }
 
 /* =========================================================
+   Redesigned Nutrition Workspace (Lifesum-Inspired)
+   ========================================================= */
+.nu-layout {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+
+.nu-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  border: 0;
+}
+
+.nu-summary-bar {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl);
+  padding: 24px 28px;
+  box-shadow: var(--shadow-sm);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  flex-wrap: wrap;
+}
+
+.nu-summary-left {
+  flex: 1;
+  min-width: 260px;
+}
+
+.nu-summary-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.77rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #558521;
+  margin-bottom: 6px;
+}
+
+.nu-summary-title {
+  margin: 0 0 8px;
+  font-size: 1.45rem;
+  font-weight: 800;
+  letter-spacing: -0.025em;
+  line-height: 1.2;
+}
+
+.nu-summary-goal {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0 0 14px;
+  font-size: 0.88rem;
+  color: var(--text-secondary);
+}
+
+.nu-context-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.nu-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+}
+
+.nu-chip strong {
+  color: var(--forest);
+}
+
+.nu-summary-ring {
+  flex-shrink: 0;
+}
+
+.nu-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1.75fr) minmax(300px, 1fr);
+  gap: 24px;
+  align-items: start;
+}
+
+.nu-col-main,
+.nu-col-side {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  min-width: 0;
+}
+
+/* 4 Interactive Meal Slot Cards */
+.nu-slot-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.nu-slot-card {
+  padding: 0;
+  text-align: left;
+  border-radius: var(--radius-lg);
+  border: 1.5px solid var(--border);
+  background: var(--surface-subtle);
+  overflow: hidden;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
+}
+
+.nu-slot-card:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-md);
+  border-color: var(--lime);
+}
+
+.nu-slot-card.selected {
+  border-color: var(--forest);
+  background: var(--surface);
+  box-shadow: 0 0 0 2px rgba(135, 185, 74, 0.35);
+}
+
+.nu-slot-img-wrap {
+  position: relative;
+  height: 98px;
+  overflow: hidden;
+  background: var(--surface-muted);
+}
+
+.nu-slot-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: transform 0.3s ease;
+}
+
+.nu-slot-card:hover .nu-slot-img {
+  transform: scale(1.05);
+}
+
+.nu-slot-info {
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.nu-slot-name-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 0.9rem;
+  color: var(--forest);
+}
+
+.nu-slot-snippet {
+  font-size: 0.77rem;
+  color: var(--text-muted);
+  line-height: 1.35;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* Natural Meal Composer */
+.nu-composer-heading {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.nu-composer-avatar {
+  width: 44px;
+  height: 44px;
+  border-radius: 14px;
+  object-fit: cover;
+  border: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.nu-input-shell {
+  border: 1.5px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  background: var(--surface-subtle);
+  padding: 14px 16px 12px;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease, background-color 0.16s ease;
+}
+
+.nu-input-shell:focus-within {
+  background: var(--surface);
+  border-color: var(--lime);
+  box-shadow: 0 0 0 3px rgba(135, 185, 74, 0.22);
+}
+
+.nu-natural-input {
+  width: 100%;
+  border: none;
+  background: transparent;
+  resize: vertical;
+  font-size: 0.96rem;
+  line-height: 1.55;
+  color: var(--forest);
+  outline: none;
+  min-height: 76px;
+}
+
+.nu-natural-input::placeholder {
+  color: var(--text-muted);
+}
+
+.nu-input-footer {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.nu-quick-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.nu-quick-label {
+  font-size: 0.76rem;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.nu-example-chip {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-secondary);
+  border-radius: 999px;
+  padding: 4px 11px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.nu-example-chip:hover,
+.nu-example-chip.active {
+  background: var(--lime-soft);
+  border-color: var(--lime);
+  color: var(--forest);
+}
+
+.nu-composer-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 14px;
+}
+
+.nu-ai-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 0.84rem;
+  color: var(--forest);
+  cursor: pointer;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+}
+
+.nu-loading-box {
+  margin-top: 14px;
+  padding: 14px 16px;
+  border-radius: var(--radius-md);
+  background: var(--bg);
+  border: 1px solid var(--lime-border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.nu-loading-bar {
+  height: 10px;
+  border-radius: 999px;
+  background: var(--lime-soft);
+  animation: wlPulse 1.3s ease-in-out infinite;
+}
+
+/* Interactive Guidance & Action Suggestion Card */
+.nu-guidance-card {
+  border-color: var(--lime-border);
+  box-shadow: var(--shadow-md);
+}
+
+.nu-coach-intro {
+  background: var(--lime-soft);
+  border: 1px solid var(--lime-border);
+  border-radius: var(--radius-md);
+  padding: 13px 16px;
+  margin-bottom: 14px;
+  font-size: 0.92rem;
+  color: var(--forest);
+  font-weight: 500;
+}
+
+.nu-foods-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+
+.nu-followup-box {
+  background: var(--info-bg);
+  border: 1px solid var(--info-border);
+  border-radius: var(--radius-md);
+  padding: 14px 16px;
+  margin-bottom: 16px;
+}
+
+.nu-followup-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 700;
+  font-size: 0.88rem;
+  color: var(--forest);
+  margin-bottom: 6px;
+}
+
+.nu-followup-input-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.nu-followup-input-row input {
+  flex: 1;
+  min-width: 220px;
+  padding: 8px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--surface);
+  font-size: 0.88rem;
+  color: var(--forest);
+}
+
+.nu-action-suggest {
+  background: var(--bg);
+  border: 1.5px solid var(--lime-border);
+  border-radius: var(--radius-lg);
+  padding: 16px 18px;
+}
+
+.nu-action-suggest-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+
+.nu-action-kicker {
+  font-size: 0.74rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #558521;
+}
+
+.nu-action-suggest-text {
+  margin: 0 0 14px;
+  font-size: 0.98rem;
+  font-weight: 700;
+  color: var(--forest);
+  line-height: 1.45;
+}
+
+.nu-action-edit-input {
+  width: 100%;
+  padding: 9px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--surface);
+  font-size: 0.9rem;
+  color: var(--forest);
+  margin-bottom: 12px;
+}
+
+.nu-action-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+/* Meal History */
+.nu-history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.nu-history-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 14px;
+  border-radius: var(--radius-md);
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+}
+
+.nu-history-thumb {
+  width: 56px;
+  height: 56px;
+  border-radius: 14px;
+  object-fit: cover;
+  flex-shrink: 0;
+  border: 1px solid var(--border);
+}
+
+.nu-history-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.nu-history-summary {
+  margin: 6px 0 8px;
+  font-size: 0.9rem;
+  color: var(--forest);
+  line-height: 1.45;
+}
+
+.nu-history-action-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: var(--bg);
+}
+
+.nu-history-action-text {
+  font-size: 0.83rem;
+  font-weight: 600;
+  color: var(--forest);
+}
+
+.nu-history-action-text.done {
+  text-decoration: line-through;
+  color: var(--text-muted);
+}
+
+/* =========================================================
    Responsive Breakpoints (Desktop -> Tablet -> Mobile)
    ========================================================= */
 @media (max-width: 1120px) {
@@ -2329,8 +2807,13 @@ ul.clean-list li {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .wl-home-columns {
+  .wl-home-columns,
+  .nu-columns {
     grid-template-columns: 1fr;
+  }
+
+  .nu-slot-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 

@@ -234,6 +234,15 @@ export async function updateActionOutcome(id: string, outcome: ActionOutcome) {
   return parseJson(res);
 }
 
+export async function updateActionText(id: string, text: string) {
+  const res = await fetch(apiUrl(`/api/actions/${encodeURIComponent(id)}`), {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text }),
+  });
+  return parseJson(res);
+}
+
 export async function updateReviewHelpfulness(id: string, helpfulnessRating: HelpfulnessRating) {
   const res = await fetch(apiUrl(`/api/reviews/${encodeURIComponent(id)}/helpfulness`), {
     method: 'PATCH',
