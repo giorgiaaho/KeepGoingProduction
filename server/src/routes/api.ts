@@ -8,6 +8,7 @@ import { DeepSeekFeedbackAdapter } from '../adapters/deepseekAdapter.js';
 import { GeminiFeedbackAdapter } from '../adapters/geminiAdapter.js';
 import type {
   ActionCategory,
+  AssistantAskResponse,
   CheckInRecord,
   DailyInsightResponse,
   DraftGuidanceResponse,
@@ -21,11 +22,15 @@ import type {
   SavedReview,
 } from '../types.js';
 import {
+  buildAssistantContextPacket,
+  buildLocalAssistantAnswer,
   buildLocalDailyInsight,
   buildLocalPlanAlignment,
   buildLocalProgressReflection,
   buildRangeContextSummary,
+  buildSafetyAssistantAnswer,
   buildUserContextSummary,
+  detectHealthSafetyTrigger,
 } from '../context.js';
 import {
   buildActionPreviews,
@@ -718,6 +723,10 @@ export function createApiRouter(config: AppConfig, store: JsonFileStore): expres
           ? body.localDate
           : getLocalDateString(now);
       const preferLive = body.useLiveDeepSeek !== false && body.useLiveDeepSeek !== 'false';
+      const clarificationAnswer =
+        body.clarificationAnswer !== undefined && body.clarificationAnswer !== null
+          ? cleanText(body.clarificationAnswer, 'Clarification answer', 400)
+          : '';
 
       const storeState = await store.read();
       const recentContext = buildRangeContextSummary(storeState, localDate, 14);
@@ -727,6 +736,7 @@ export function createApiRouter(config: AppConfig, store: JsonFileStore): expres
           const result = await deepSeekAdapter.generatePlanAlignment({
             draftPlan,
             recentContext,
+            clarificationAnswer: clarificationAnswer || undefined,
           });
           const response: PlanAlignmentResponse = {
             ...result.alignment,
@@ -768,6 +778,120 @@ export function createApiRouter(config: AppConfig, store: JsonFileStore): expres
         localDate,
         generatedAt: now.toISOString(),
         contextHighlights: recentContext.highlights,
+        fallbackUsed: false,
+      };
+      res.json(response);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/insights/ask', async (req, res, next) => {
+    try {
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const question = requireNonEmptyText(body.question, 'Question', 500);
+      const now = new Date();
+      const localDate =
+        typeof body.localDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.localDate)
+          ? body.localDate
+          : getLocalDateString(now);
+      const preferLive = body.useLiveDeepSeek !== false && body.useLiveDeepSeek !== 'false';
+
+      const recentTurnsRaw = Array.isArray(body.recentTurns) ? body.recentTurns.slice(-3) : [];
+      const recentTurns = recentTurnsRaw
+        .filter((t): t is Record<string, unknown> => Boolean(t && typeof t === 'object'))
+        .map((t) => ({
+          question: typeof t.question === 'string' ? t.question.trim().slice(0, 240) : '',
+          headline: typeof t.headline === 'string' ? t.headline.trim().slice(0, 120) : '',
+          answer: typeof t.answer === 'string' ? t.answer.trim().slice(0, 320) : '',
+        }))
+        .filter((t) => t.question.length > 0 && t.answer.length > 0);
+
+      const storeState = await store.read();
+      const context = buildAssistantContextPacket(storeState, localDate);
+      const toneState = resolveEffectiveTone(storeState.coachSettings, localDate);
+
+      // Enforce health/medical/pain safety gate strictly BEFORE any external AI call
+      const safety = detectHealthSafetyTrigger(question);
+      if (safety.triggered && safety.reason) {
+        const safeContent = buildSafetyAssistantAnswer(context, safety.reason);
+        const response: AssistantAskResponse = {
+          ...safeContent,
+          question,
+          source: 'demo_template',
+          model: null,
+          localDate,
+          effectiveTone: toneState.effectiveTone,
+          generatedAt: now.toISOString(),
+          contextHighlights: context.highlights,
+          safetyTriggered: true,
+          fallbackUsed: false,
+        };
+        res.json(response);
+        return;
+      }
+
+      if (preferLive && config.liveDeepSeekEnabled && deepSeekAdapter) {
+        try {
+          const result = await deepSeekAdapter.answerWellnessQuestion({
+            question,
+            effectiveTone: toneState.effectiveTone,
+            context,
+            recentTurns,
+          });
+          const response: AssistantAskResponse = {
+            ...result.content,
+            question,
+            source: result.source,
+            model: result.model,
+            localDate,
+            effectiveTone: toneState.effectiveTone,
+            generatedAt: now.toISOString(),
+            contextHighlights: context.highlights,
+            safetyTriggered: false,
+            fallbackUsed: false,
+          };
+          res.json(response);
+          return;
+        } catch (err) {
+          const fallbackContent = buildLocalAssistantAnswer(
+            question,
+            context,
+            toneState.effectiveTone
+          );
+          const aiError =
+            err instanceof Error ? err.message : 'DeepSeek could not answer your question right now.';
+          const aiErrorStatus = err instanceof ValidationError ? err.statusCode : 502;
+          const response: AssistantAskResponse = {
+            ...fallbackContent,
+            question,
+            source: 'demo_template',
+            model: null,
+            localDate,
+            effectiveTone: toneState.effectiveTone,
+            generatedAt: now.toISOString(),
+            contextHighlights: context.highlights,
+            safetyTriggered: false,
+            fallbackUsed: true,
+            aiError,
+            aiErrorStatus,
+          };
+          res.json(response);
+          return;
+        }
+      }
+
+      const localContent = buildLocalAssistantAnswer(question, context, toneState.effectiveTone);
+      const response: AssistantAskResponse = {
+        ...localContent,
+        question,
+        source: 'demo_template',
+        model: null,
+        localDate,
+        effectiveTone: toneState.effectiveTone,
+        generatedAt: now.toISOString(),
+        contextHighlights: context.highlights,
+        safetyTriggered: false,
         fallbackUsed: false,
       };
       res.json(response);

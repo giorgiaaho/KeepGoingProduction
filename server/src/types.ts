@@ -175,11 +175,26 @@ export interface ProgressReflectionResponse extends ProgressReflectionContent {
   aiErrorStatus?: number;
 }
 
+export type PlanSuggestionField =
+  | 'goalText'
+  | 'trainerInstructions'
+  | 'exerciseRoutine'
+  | 'trainerCues';
+
+export interface PlanSuggestedChange {
+  field: PlanSuggestionField;
+  proposedValue: string;
+  reason: string;
+}
+
 export interface PlanAlignmentContent {
   headline: string;
   summary: string;
   alignmentNotes: string[];
   practicalTip: string;
+  conflicts?: string[];
+  clarifyingQuestions?: string[];
+  suggestedChanges?: PlanSuggestedChange[];
 }
 
 export interface PlanAlignmentResponse extends PlanAlignmentContent {
@@ -188,6 +203,45 @@ export interface PlanAlignmentResponse extends PlanAlignmentContent {
   localDate: string;
   generatedAt: string;
   contextHighlights: string[];
+  fallbackUsed: boolean;
+  aiError?: string;
+  aiErrorStatus?: number;
+}
+
+export type EvidenceCategory = 'goal' | 'nutrition' | 'activity' | 'habit' | 'checkin';
+
+export interface AssistantRecordedFact {
+  date: string;
+  category: EvidenceCategory;
+  detail: string;
+}
+
+export interface AssistantRecommendation {
+  text: string;
+  category: ActionCategory;
+  rationale: string;
+}
+
+export interface AssistantAnswerContent {
+  headline: string;
+  answer: string;
+  recordedFacts: AssistantRecordedFact[];
+  goingWell: string[];
+  couldImprove: string[];
+  recommendations: AssistantRecommendation[];
+  followUpQuestions: string[];
+  safetyNotice: string | null;
+}
+
+export interface AssistantAskResponse extends AssistantAnswerContent {
+  question: string;
+  source: FeedbackSource;
+  model: string | null;
+  localDate: string;
+  effectiveTone: EffectiveTone;
+  generatedAt: string;
+  contextHighlights: string[];
+  safetyTriggered: boolean;
   fallbackUsed: boolean;
   aiError?: string;
   aiErrorStatus?: number;

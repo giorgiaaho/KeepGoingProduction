@@ -499,3 +499,130 @@ test('DeepSeek integration: progress reflection & plan alignment endpoints work 
     await fs.rm(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('DeepSeek integration: Insights Q&A sends saved context with dates and enforces pre-model medical/pain safety gate', async () => {
+  let calls = 0;
+  let capturedPayload: Record<string, unknown> | null = null;
+  const mock = await startMockDeepSeek((reqBody) => {
+    calls += 1;
+    const messages = reqBody.messages as Array<{ role: string; content: string }>;
+    capturedPayload = JSON.parse(messages[1].content) as Record<string, unknown>;
+    return {
+      status: 200,
+      payload: {
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                headline: 'Your planned rest day supports steady consistency',
+                answer:
+                  'On 2026-12-18 you logged a planned rest day and rated motivation 4/5, which fits your sustainable weekly rhythm.',
+                recordedFacts: [
+                  {
+                    date: '2026-12-18',
+                    category: 'checkin',
+                    detail: 'Planned rest day with motivation rated 4/5.',
+                  },
+                ],
+                goingWell: ['Honoring planned rest keeps recovery sustainable.'],
+                couldImprove: ['Add one simple meal review to connect nutrition with your plan.'],
+                recommendations: [
+                  {
+                    text: 'Log one balanced weekday lunch in Nutrition.',
+                    category: 'meal',
+                    rationale: 'Connects food patterns with your saved energy notes.',
+                  },
+                ],
+                followUpQuestions: ['What small habit fits my plan tomorrow?'],
+                safetyNotice: null,
+              }),
+            },
+          },
+        ],
+      },
+    };
+  });
+
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'kg-deepseek-ask-'));
+  const dataFile = path.join(tmpDir, 'keepgoing.json');
+  const { app } = createApp({
+    port: 0,
+    host: '127.0.0.1',
+    dataFile,
+    liveDeepSeekEnabled: true,
+    deepSeekApiKeyConfigured: true,
+    deepSeekApiKey: 'sk-test-ask-key',
+    deepSeekBaseUrl: mock.baseUrl,
+    liveGeminiEnabled: false,
+    geminiApiKeyConfigured: false,
+    geminiApiKey: '',
+  });
+  const srv = http.createServer(app);
+  await new Promise<void>((resolve) => srv.listen(0, '127.0.0.1', resolve));
+  const addr = srv.address();
+  if (!addr || typeof addr === 'string') throw new Error('Test server bind failed');
+  const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+  try {
+    await fetch(`${baseUrl}/api/checkins`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        movementOutcome: 'planned_rest',
+        motivationRating: 4,
+        eveningNote: 'Honored rest day cleanly.',
+        localDate: '2026-12-18',
+      }),
+    });
+
+    const askRes = await fetch(`${baseUrl}/api/insights/ask`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        question: 'What has been going well in my logs?',
+        localDate: '2026-12-18',
+        useLiveDeepSeek: true,
+      }),
+    });
+    assert.equal(askRes.status, 200);
+    const askJson = (await askRes.json()) as {
+      source: string;
+      fallbackUsed: boolean;
+      safetyTriggered: boolean;
+      recordedFacts: Array<{ date: string }>;
+      recommendations: Array<{ text: string }>;
+    };
+    assert.equal(askJson.source, 'deepseek');
+    assert.equal(askJson.fallbackUsed, false);
+    assert.equal(askJson.safetyTriggered, false);
+    assert.equal(askJson.recordedFacts[0]?.date, '2026-12-18');
+    assert.equal(askJson.recommendations.length, 1);
+    assert.equal(calls, 1);
+    assert.ok(capturedPayload && 'savedWellnessRecords' in capturedPayload);
+
+    // Pre-model health safety gate MUST block DeepSeek API call
+    const safeRes = await fetch(`${baseUrl}/api/insights/ask`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        question: 'Can you diagnose my sharp pain and tell me if I should push through pain?',
+        localDate: '2026-12-18',
+        useLiveDeepSeek: true,
+      }),
+    });
+    assert.equal(safeRes.status, 200);
+    const safeJson = (await safeRes.json()) as {
+      source: string;
+      safetyTriggered: boolean;
+      safetyNotice: string | null;
+    };
+    assert.equal(safeJson.safetyTriggered, true);
+    assert.equal(safeJson.source, 'demo_template');
+    assert.ok(safeJson.safetyNotice);
+    assert.equal(calls, 1, 'Safety gate must block external DeepSeek call');
+  } finally {
+    await new Promise<void>((resolve) => srv.close(() => resolve()));
+    await mock.close();
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});

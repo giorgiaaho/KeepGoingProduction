@@ -195,16 +195,67 @@ export interface ProgressReflectionResponse {
   aiErrorStatus?: number;
 }
 
+export type PlanSuggestionField =
+  | 'goalText'
+  | 'trainerInstructions'
+  | 'exerciseRoutine'
+  | 'trainerCues';
+
+export interface PlanSuggestedChange {
+  field: PlanSuggestionField;
+  proposedValue: string;
+  reason: string;
+}
+
 export interface PlanAlignmentResponse {
   headline: string;
   summary: string;
   alignmentNotes: string[];
   practicalTip: string;
+  conflicts?: string[];
+  clarifyingQuestions?: string[];
+  suggestedChanges?: PlanSuggestedChange[];
   source: FeedbackSource;
   model: string | null;
   localDate: string;
   generatedAt: string;
   contextHighlights: string[];
+  fallbackUsed: boolean;
+  aiError?: string;
+  aiErrorStatus?: number;
+}
+
+export type EvidenceCategory = 'goal' | 'nutrition' | 'activity' | 'habit' | 'checkin';
+
+export interface AssistantRecordedFact {
+  date: string;
+  category: EvidenceCategory;
+  detail: string;
+}
+
+export interface AssistantRecommendation {
+  text: string;
+  category: ActionCategory;
+  rationale: string;
+}
+
+export interface AssistantAskResponse {
+  question: string;
+  headline: string;
+  answer: string;
+  recordedFacts: AssistantRecordedFact[];
+  goingWell: string[];
+  couldImprove: string[];
+  recommendations: AssistantRecommendation[];
+  followUpQuestions: string[];
+  safetyNotice: string | null;
+  source: FeedbackSource;
+  model: string | null;
+  localDate: string;
+  effectiveTone: EffectiveTone;
+  generatedAt: string;
+  contextHighlights: string[];
+  safetyTriggered: boolean;
   fallbackUsed: boolean;
   aiError?: string;
   aiErrorStatus?: number;

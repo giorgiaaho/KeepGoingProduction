@@ -1,12 +1,18 @@
 import type {
   ActionCategory,
   ActionOutcome,
+  AssistantAnswerContent,
+  AssistantRecordedFact,
+  AssistantRecommendation,
   CoachDailyOverrideChoice,
   CoachDefaultTone,
   DailyInsightContent,
+  EvidenceCategory,
   HelpfulnessRating,
   MovementOutcome,
   PlanAlignmentContent,
+  PlanSuggestedChange,
+  PlanSuggestionField,
   ProgressReflectionContent,
   StructuredGuidance,
 } from './types.js';
@@ -292,6 +298,13 @@ export function validateProgressReflection(raw: unknown): ProgressReflectionCont
   };
 }
 
+const VALID_PLAN_FIELDS = new Set<PlanSuggestionField>([
+  'goalText',
+  'trainerInstructions',
+  'exerciseRoutine',
+  'trainerCues',
+]);
+
 export function validatePlanAlignment(raw: unknown): PlanAlignmentContent {
   if (!raw || typeof raw !== 'object') {
     throw new ValidationError('Provider returned invalid plan alignment payload.', 502);
@@ -302,6 +315,27 @@ export function validatePlanAlignment(raw: unknown): PlanAlignmentContent {
   const practicalTip =
     typeof obj.practicalTip === 'string' ? obj.practicalTip.trim().slice(0, 360) : '';
   const alignmentNotes = sanitizeStringArray(obj.alignmentNotes, 3, 220);
+  const conflicts = sanitizeStringArray(obj.conflicts, 3, 220);
+  const clarifyingQuestions = sanitizeStringArray(obj.clarifyingQuestions, 2, 180);
+
+  const suggestedChanges: PlanSuggestedChange[] = [];
+  if (Array.isArray(obj.suggestedChanges)) {
+    for (const item of obj.suggestedChanges.slice(0, 3)) {
+      if (!item || typeof item !== 'object') continue;
+      const rec = item as Record<string, unknown>;
+      const rawField = typeof rec.field === 'string' ? rec.field.trim() : '';
+      const proposedValue =
+        typeof rec.proposedValue === 'string' ? rec.proposedValue.trim().slice(0, 400) : '';
+      const reason = typeof rec.reason === 'string' ? rec.reason.trim().slice(0, 220) : '';
+      if (VALID_PLAN_FIELDS.has(rawField as PlanSuggestionField) && proposedValue) {
+        suggestedChanges.push({
+          field: rawField as PlanSuggestionField,
+          proposedValue,
+          reason: reason || 'Aligned with your saved 14-day progress and recovery rhythm.',
+        });
+      }
+    }
+  }
 
   if (!headline || !summary || !practicalTip) {
     throw new ValidationError('Plan alignment payload is missing required fields.', 502);
@@ -315,5 +349,83 @@ export function validatePlanAlignment(raw: unknown): PlanAlignmentContent {
         ? alignmentNotes
         : ['Reviewed against your recent check-in rhythm without inventing clinical progressions.'],
     practicalTip,
+    conflicts,
+    clarifyingQuestions,
+    suggestedChanges,
+  };
+}
+
+const VALID_EVIDENCE_CATEGORIES = new Set<EvidenceCategory>([
+  'goal',
+  'nutrition',
+  'activity',
+  'habit',
+  'checkin',
+]);
+
+export function validateAssistantAnswer(raw: unknown): AssistantAnswerContent {
+  if (!raw || typeof raw !== 'object') {
+    throw new ValidationError('Provider returned invalid assistant response payload.', 502);
+  }
+  const obj = raw as Record<string, unknown>;
+  const headline = typeof obj.headline === 'string' ? obj.headline.trim().slice(0, 120) : '';
+  const answer = typeof obj.answer === 'string' ? obj.answer.trim().slice(0, 900) : '';
+
+  if (!headline || !answer) {
+    throw new ValidationError('Assistant response is missing headline or answer.', 502);
+  }
+
+  const recordedFacts: AssistantRecordedFact[] = [];
+  if (Array.isArray(obj.recordedFacts)) {
+    for (const item of obj.recordedFacts.slice(0, 5)) {
+      if (!item || typeof item !== 'object') continue;
+      const rec = item as Record<string, unknown>;
+      const date = typeof rec.date === 'string' ? rec.date.trim().slice(0, 24) : '';
+      const detail = typeof rec.detail === 'string' ? rec.detail.trim().slice(0, 220) : '';
+      const rawCat = typeof rec.category === 'string' ? rec.category.trim() : 'habit';
+      const category: EvidenceCategory = VALID_EVIDENCE_CATEGORIES.has(rawCat as EvidenceCategory)
+        ? (rawCat as EvidenceCategory)
+        : 'habit';
+      if (detail) {
+        recordedFacts.push({ date: date || 'Saved', category, detail });
+      }
+    }
+  }
+
+  const recommendations: AssistantRecommendation[] = [];
+  if (Array.isArray(obj.recommendations)) {
+    for (const item of obj.recommendations.slice(0, 3)) {
+      if (!item || typeof item !== 'object') continue;
+      const rec = item as Record<string, unknown>;
+      const text = typeof rec.text === 'string' ? rec.text.trim().slice(0, 220) : '';
+      const rationale = typeof rec.rationale === 'string' ? rec.rationale.trim().slice(0, 200) : '';
+      const category: ActionCategory = rec.category === 'movement' ? 'movement' : 'meal';
+      if (text) {
+        recommendations.push({
+          text,
+          category,
+          rationale: rationale || 'Aligned with your active KeepGoing plan.',
+        });
+      }
+    }
+  }
+
+  const goingWell = sanitizeStringArray(obj.goingWell, 3, 220);
+  const couldImprove = sanitizeStringArray(obj.couldImprove, 3, 220);
+  const followUpQuestions = sanitizeStringArray(obj.followUpQuestions, 3, 140);
+  const safetyNotice =
+    typeof obj.safetyNotice === 'string' && obj.safetyNotice.trim().length > 0
+      ? obj.safetyNotice.trim().slice(0, 260)
+      : null;
+
+  return {
+    headline,
+    answer,
+    recordedFacts,
+    goingWell,
+    couldImprove,
+    recommendations,
+    followUpQuestions,
+    safetyNotice,
   };
 }

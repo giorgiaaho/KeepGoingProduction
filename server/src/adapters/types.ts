@@ -1,4 +1,5 @@
 import type {
+  AssistantAnswerContent,
   DailyInsightContent,
   EffectiveTone,
   FeedbackSource,
@@ -7,7 +8,11 @@ import type {
   ProgressReflectionContent,
   StructuredGuidance,
 } from '../types.js';
-import type { RangeContextSummary, UserContextSummary } from '../context.js';
+import type {
+  AssistantContextPacket,
+  RangeContextSummary,
+  UserContextSummary,
+} from '../context.js';
 import type { PainStatus } from '../validation.js';
 
 export interface MealReviewInput {
@@ -57,6 +62,7 @@ export interface PlanAlignmentInput {
     trainerCues: string;
   };
   recentContext: RangeContextSummary;
+  clarificationAnswer?: string;
 }
 
 export interface ProgressReflectionProviderOutput {
@@ -75,6 +81,25 @@ export interface ProviderOutput {
   source: FeedbackSource;
   model: string | null;
   guidance: StructuredGuidance;
+}
+
+export interface AssistantTurnSnippet {
+  question: string;
+  headline: string;
+  answer: string;
+}
+
+export interface AssistantAskInput {
+  question: string;
+  effectiveTone: EffectiveTone;
+  context: AssistantContextPacket;
+  recentTurns: AssistantTurnSnippet[];
+}
+
+export interface AssistantAskProviderOutput {
+  source: FeedbackSource;
+  model: string | null;
+  content: AssistantAnswerContent;
 }
 
 export interface FeedbackProvider {

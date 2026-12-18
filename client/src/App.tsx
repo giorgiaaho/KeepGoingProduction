@@ -314,10 +314,12 @@ export function App() {
                 {page === 'habits' && (
                   <HabitsView
                     state={state}
+                    health={health}
                     onRefresh={() => refresh(false)}
                     onGoToProgress={() => handleNavSelect('progress')}
                     onGoToNutrition={() => handleNavSelect('nutrition')}
                     onGoToActivity={() => handleNavSelect('activity')}
+                    onGoToPlan={() => handleNavSelect('plan')}
                   />
                 )}
                 {page === 'progress' && (
@@ -325,6 +327,7 @@ export function App() {
                     state={state}
                     health={health}
                     onRefresh={() => refresh(false)}
+                    onGoToPlan={() => handleNavSelect('plan')}
                   />
                 )}
                 {page === 'insights' && (
@@ -334,10 +337,18 @@ export function App() {
                     onRefresh={() => refresh(false)}
                     onGoToNutrition={() => handleNavSelect('nutrition')}
                     onGoToProgress={() => handleNavSelect('progress')}
+                    onGoToActivity={() => handleNavSelect('activity')}
+                    onGoToHabits={() => handleNavSelect('habits')}
+                    onGoToPlan={() => handleNavSelect('plan')}
                   />
                 )}
                 {page === 'plan' && (
-                  <PlanView state={state} onRefresh={() => refresh(false)} />
+                  <PlanView
+                    state={state}
+                    health={health}
+                    onRefresh={() => refresh(false)}
+                    onGoToProgress={() => handleNavSelect('progress')}
+                  />
                 )}
               </>
             )

@@ -2,6 +2,7 @@ import type {
   ActionCategory,
   ActionOutcome,
   AppStateResponse,
+  AssistantAskResponse,
   CoachDailyOverrideChoice,
   CoachDefaultTone,
   DailyInsightResponse,
@@ -193,6 +194,7 @@ export async function fetchPlanAlignment(payload: {
   trainerInstructions: string;
   exerciseRoutine: string;
   trainerCues: string;
+  clarificationAnswer?: string;
   localDate?: string;
   useLiveDeepSeek?: boolean;
 }): Promise<PlanAlignmentResponse> {
@@ -206,6 +208,25 @@ export async function fetchPlanAlignment(payload: {
     }),
   });
   return parseJson<PlanAlignmentResponse>(res);
+}
+
+export async function askWellnessAssistant(payload: {
+  question: string;
+  localDate?: string;
+  useLiveDeepSeek?: boolean;
+  recentTurns?: Array<{ question: string; headline: string; answer: string }>;
+}): Promise<AssistantAskResponse> {
+  const res = await fetch(apiUrl('/api/insights/ask'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      question: payload.question,
+      localDate: payload.localDate || getBrowserLocalDate(),
+      useLiveDeepSeek: payload.useLiveDeepSeek ?? true,
+      recentTurns: payload.recentTurns ?? [],
+    }),
+  });
+  return parseJson<AssistantAskResponse>(res);
 }
 
 export async function createQuickAction(payload: {
