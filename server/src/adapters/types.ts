@@ -7,6 +7,7 @@ import type {
   PlanAlignmentContent,
   ProgressReflectionContent,
   StructuredGuidance,
+  WeeklySchedule,
 } from '../types.js';
 import type {
   AssistantContextPacket,
@@ -60,6 +61,7 @@ export interface PlanAlignmentInput {
     trainerInstructions: string;
     exerciseRoutine: string;
     trainerCues: string;
+    weeklySchedule?: WeeklySchedule;
   };
   recentContext: RangeContextSummary;
   clarificationAnswer?: string;

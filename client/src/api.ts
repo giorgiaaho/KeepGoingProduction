@@ -14,6 +14,7 @@ import type {
   PainStatus,
   PlanAlignmentResponse,
   ProgressReflectionResponse,
+  WeeklySchedule,
 } from './types';
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '');
@@ -52,6 +53,7 @@ export async function saveGoalPlan(payload: {
   trainerInstructions: string;
   exerciseRoutine: string;
   trainerCues: string;
+  weeklySchedule?: WeeklySchedule;
 }) {
   const res = await fetch(apiUrl('/api/goal'), {
     method: 'POST',
@@ -194,6 +196,7 @@ export async function fetchPlanAlignment(payload: {
   trainerInstructions: string;
   exerciseRoutine: string;
   trainerCues: string;
+  weeklySchedule?: WeeklySchedule;
   clarificationAnswer?: string;
   localDate?: string;
   useLiveDeepSeek?: boolean;

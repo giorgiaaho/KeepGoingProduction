@@ -2,11 +2,14 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { fetchPlanAlignment, getBrowserLocalDate, saveGoalPlan } from '../api';
 import type {
   AppStateResponse,
+  DaySlotType,
   GoalPlanVersion,
   HealthStatus,
   PlanAlignmentResponse,
   PlanSuggestedChange,
   PlanSuggestionField,
+  WeekdayKey,
+  WeeklySchedule,
 } from '../types';
 import {
   ActivityIcon,
@@ -29,9 +32,8 @@ interface PlanViewProps {
 }
 
 type FieldOrigin = 'saved' | 'user' | 'ai' | 'restored';
-type DaySlotType = 'workout' | 'light' | 'rest' | 'flexible';
 
-const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const;
+const WEEKDAYS: WeekdayKey[] = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
 const DAY_CYCLE: DaySlotType[] = ['workout', 'light', 'rest', 'flexible'];
 
@@ -102,7 +104,30 @@ function parseScheduleFromRoutine(routine: string): Record<(typeof WEEKDAYS)[num
   return base;
 }
 
-function formatScheduleToText(schedule: Record<(typeof WEEKDAYS)[number], DaySlotType>): string {
+function resolveScheduleForVersion(ver: GoalPlanVersion): WeeklySchedule {
+  if (ver.weeklySchedule) {
+    return {
+      Mon: ver.weeklySchedule.Mon ?? 'flexible',
+      Tue: ver.weeklySchedule.Tue ?? 'flexible',
+      Wed: ver.weeklySchedule.Wed ?? 'flexible',
+      Thu: ver.weeklySchedule.Thu ?? 'flexible',
+      Fri: ver.weeklySchedule.Fri ?? 'flexible',
+      Sat: ver.weeklySchedule.Sat ?? 'flexible',
+      Sun: ver.weeklySchedule.Sun ?? 'flexible',
+    };
+  }
+  return parseScheduleFromRoutine(ver.exerciseRoutine);
+}
+
+function schedulesEqual(a: WeeklySchedule, b: WeeklySchedule): boolean {
+  return WEEKDAYS.every((day) => a[day] === b[day]);
+}
+
+function hasAnyConfiguredDay(schedule: WeeklySchedule): boolean {
+  return WEEKDAYS.some((day) => schedule[day] !== 'flexible');
+}
+
+function formatScheduleToText(schedule: WeeklySchedule): string {
   const groups: Record<DaySlotType, string[]> = {
     workout: [],
     light: [],
@@ -147,9 +172,10 @@ export function PlanView({ state, health, onRefresh, onGoToProgress }: PlanViewP
   });
   const [loadedFromVersion, setLoadedFromVersion] = useState<number | null>(null);
 
-  // Visual 7-day schedule planner synced from routine
-  const [weekSchedule, setWeekSchedule] = useState<Record<(typeof WEEKDAYS)[number], DaySlotType>>(
-    () => parseScheduleFromRoutine(state.currentGoal.exerciseRoutine)
+  // Visual 7-day schedule planner loaded directly from saved weeklySchedule (or fallback parse)
+  const savedSchedule = resolveScheduleForVersion(state.currentGoal);
+  const [weekSchedule, setWeekSchedule] = useState<WeeklySchedule>(() =>
+    resolveScheduleForVersion(state.currentGoal)
   );
 
   // Save / restore states
@@ -169,13 +195,14 @@ export function PlanView({ state, health, onRefresh, onGoToProgress }: PlanViewP
     Record<string, 'accepted' | 'rejected'>
   >({});
 
-  // Sync draft when active saved goal changes
+  // Sync draft when active saved goal changes (including re-navigation & refresh)
+  const savedScheduleKey = WEEKDAYS.map((d) => savedSchedule[d]).join(',');
   useEffect(() => {
     setGoalText(state.currentGoal.goalText);
     setTrainerInstructions(state.currentGoal.trainerInstructions);
     setExerciseRoutine(state.currentGoal.exerciseRoutine);
     setTrainerCues(state.currentGoal.trainerCues);
-    setWeekSchedule(parseScheduleFromRoutine(state.currentGoal.exerciseRoutine));
+    setWeekSchedule(resolveScheduleForVersion(state.currentGoal));
     setOrigins({
       goalText: 'saved',
       trainerInstructions: 'saved',
@@ -183,12 +210,14 @@ export function PlanView({ state, health, onRefresh, onGoToProgress }: PlanViewP
       trainerCues: 'saved',
     });
     setLoadedFromVersion(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     state.currentGoal.id,
     state.currentGoal.goalText,
     state.currentGoal.trainerInstructions,
     state.currentGoal.exerciseRoutine,
     state.currentGoal.trainerCues,
+    savedScheduleKey,
   ]);
 
   // Deterministic progress metrics tied to real saved data
@@ -205,13 +234,14 @@ export function PlanView({ state, health, onRefresh, onGoToProgress }: PlanViewP
     (c) => c.localDate >= start14d && c.localDate <= state.localDate
   );
 
-  // Detect unsaved changes cleanly
+  // Detect unsaved changes cleanly (including any Mon–Sun schedule tile changes!)
+  const scheduleChanged = !schedulesEqual(weekSchedule, savedSchedule);
   const changedFields: PlanSuggestionField[] = [];
   if (goalText.trim() !== state.currentGoal.goalText.trim()) changedFields.push('goalText');
   if (trainerInstructions.trim() !== state.currentGoal.trainerInstructions.trim()) {
     changedFields.push('trainerInstructions');
   }
-  if (exerciseRoutine.trim() !== state.currentGoal.exerciseRoutine.trim()) {
+  if (exerciseRoutine.trim() !== state.currentGoal.exerciseRoutine.trim() || scheduleChanged) {
     changedFields.push('exerciseRoutine');
   }
   if (trainerCues.trim() !== state.currentGoal.trainerCues.trim()) changedFields.push('trainerCues');
@@ -224,25 +254,36 @@ export function PlanView({ state, health, onRefresh, onGoToProgress }: PlanViewP
     if (field === 'trainerInstructions') setTrainerInstructions(value);
     if (field === 'exerciseRoutine') {
       setExerciseRoutine(value);
-      setWeekSchedule(parseScheduleFromRoutine(value));
+      const parsedFromText = parseScheduleFromRoutine(value);
+      if (hasAnyConfiguredDay(parsedFromText)) {
+        setWeekSchedule(parsedFromText);
+      }
     }
     if (field === 'trainerCues') setTrainerCues(value);
     setOrigins((prev) => ({ ...prev, [field]: origin }));
     setSaveMessage(null);
   }
 
-  function handleCycleDay(day: (typeof WEEKDAYS)[number]) {
+  function handleCycleDay(day: WeekdayKey) {
     setWeekSchedule((prev) => {
       const idx = DAY_CYCLE.indexOf(prev[day]);
       const next = DAY_CYCLE[(idx + 1) % DAY_CYCLE.length];
       return { ...prev, [day]: next };
     });
+    setOrigins((prev) => ({ ...prev, exerciseRoutine: 'user' }));
+    setSaveMessage(null);
   }
 
   function handleApplyScheduleBuilder() {
     const formatted = formatScheduleToText(weekSchedule);
     if (!formatted) return;
-    setExerciseRoutine(formatted);
+    const trimmed = exerciseRoutine.trim();
+    const updated = trimmed
+      ? trimmed.includes(formatted)
+        ? trimmed
+        : `${formatted}. ${trimmed}`
+      : formatted;
+    setExerciseRoutine(updated);
     setOrigins((prev) => ({ ...prev, exerciseRoutine: 'user' }));
     setSaveMessage(null);
   }
@@ -252,7 +293,7 @@ export function PlanView({ state, health, onRefresh, onGoToProgress }: PlanViewP
     setTrainerInstructions(state.currentGoal.trainerInstructions);
     setExerciseRoutine(state.currentGoal.exerciseRoutine);
     setTrainerCues(state.currentGoal.trainerCues);
-    setWeekSchedule(parseScheduleFromRoutine(state.currentGoal.exerciseRoutine));
+    setWeekSchedule(resolveScheduleForVersion(state.currentGoal));
     setOrigins({
       goalText: 'saved',
       trainerInstructions: 'saved',
@@ -279,11 +320,12 @@ export function PlanView({ state, health, onRefresh, onGoToProgress }: PlanViewP
         trainerInstructions: trainerInstructions.trim(),
         exerciseRoutine: exerciseRoutine.trim(),
         trainerCues: trainerCues.trim(),
+        weeklySchedule: weekSchedule,
       });
       await onRefresh();
       setSuggestionDecisions({});
       setSaveMessage(
-        `Saved as Plan v${nextVersionNum}. All pages now use this plan, while previous versions and historical review snapshots remain preserved.`
+        `Saved as Plan v${nextVersionNum} (including your Mon–Sun weekly schedule). All pages now use this plan, while previous versions and historical review snapshots remain preserved.`
       );
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : 'Failed to save new plan version.');
@@ -303,6 +345,7 @@ export function PlanView({ state, health, onRefresh, onGoToProgress }: PlanViewP
         trainerInstructions: trainerInstructions.trim(),
         exerciseRoutine: exerciseRoutine.trim(),
         trainerCues: trainerCues.trim(),
+        weeklySchedule: weekSchedule,
         clarificationAnswer: (answerOverride ?? clarificationAnswer).trim() || undefined,
         localDate: state.localDate,
         useLiveDeepSeek: useLive,
@@ -335,7 +378,7 @@ export function PlanView({ state, health, onRefresh, onGoToProgress }: PlanViewP
     setTrainerInstructions(ver.trainerInstructions);
     setExerciseRoutine(ver.exerciseRoutine);
     setTrainerCues(ver.trainerCues);
-    setWeekSchedule(parseScheduleFromRoutine(ver.exerciseRoutine));
+    setWeekSchedule(resolveScheduleForVersion(ver));
     setOrigins({
       goalText: 'restored',
       trainerInstructions: 'restored',
@@ -358,6 +401,7 @@ export function PlanView({ state, health, onRefresh, onGoToProgress }: PlanViewP
         trainerInstructions: ver.trainerInstructions,
         exerciseRoutine: ver.exerciseRoutine,
         trainerCues: ver.trainerCues,
+        weeklySchedule: resolveScheduleForVersion(ver),
       });
       setConfirmRestoreId(null);
       await onRefresh();
@@ -581,15 +625,16 @@ export function PlanView({ state, health, onRefresh, onGoToProgress }: PlanViewP
 
             <div className="pl-week-bar">
               <span className="hb-field-note">
-                Click any day to cycle Workout → Light → Rest → Open
+                Click any day to cycle Workout → Light → Rest → Open (saves directly with your plan)
               </span>
               <button
                 type="button"
                 className="hb-mini-btn"
                 onClick={handleApplyScheduleBuilder}
+                disabled={!hasAnyConfiguredDay(weekSchedule)}
               >
                 <CalendarIcon size={12} />
-                <span style={{ marginLeft: 5 }}>Apply weekly tiles to routine text</span>
+                <span style={{ marginLeft: 5 }}>Add schedule summary to routine text</span>
               </button>
             </div>
 
@@ -976,6 +1021,11 @@ export function PlanView({ state, health, onRefresh, onGoToProgress }: PlanViewP
 
                     {isExpanded && (
                       <div className="pl-ver-details">
+                        {v.weeklySchedule && hasAnyConfiguredDay(v.weeklySchedule) && (
+                          <p>
+                            <strong>Weekly tiles:</strong> {formatScheduleToText(v.weeklySchedule)}
+                          </p>
+                        )}
                         {v.exerciseRoutine && (
                           <p>
                             <strong>Routine:</strong> {v.exerciseRoutine}

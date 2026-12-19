@@ -22,6 +22,10 @@ export type MovementOutcome =
 
 export type HelpfulnessRating = 'helpful' | 'not_helpful' | null;
 
+export type WeekdayKey = 'Mon' | 'Tue' | 'Wed' | 'Thu' | 'Fri' | 'Sat' | 'Sun';
+export type DaySlotType = 'workout' | 'light' | 'rest' | 'flexible';
+export type WeeklySchedule = Record<WeekdayKey, DaySlotType>;
+
 export interface GoalPlanVersion {
   id: string;
   versionNumber: number;
@@ -31,6 +35,7 @@ export interface GoalPlanVersion {
   trainerInstructions: string;
   exerciseRoutine: string;
   trainerCues: string;
+  weeklySchedule?: WeeklySchedule;
   isExample: boolean;
 }
 

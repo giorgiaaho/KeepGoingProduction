@@ -7,6 +7,7 @@ import type {
   CoachDailyOverrideChoice,
   CoachDefaultTone,
   DailyInsightContent,
+  DaySlotType,
   EvidenceCategory,
   HelpfulnessRating,
   MovementOutcome,
@@ -15,6 +16,8 @@ import type {
   PlanSuggestionField,
   ProgressReflectionContent,
   StructuredGuidance,
+  WeekdayKey,
+  WeeklySchedule,
 } from './types.js';
 
 export type PainStatus = 'none' | 'new_or_worsening_pain' | 'uncertain';
@@ -47,17 +50,45 @@ export function requireNonEmptyText(value: unknown, fieldName: string, maxLength
   return cleaned;
 }
 
+const WEEKDAY_KEYS: WeekdayKey[] = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const VALID_DAY_SLOTS = new Set<DaySlotType>(['workout', 'light', 'rest', 'flexible']);
+
+export function validateWeeklySchedule(value: unknown): WeeklySchedule | undefined {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+  if (typeof value !== 'object' || Array.isArray(value)) {
+    throw new ValidationError('Weekly schedule must be an object mapping Mon–Sun.');
+  }
+  const obj = value as Record<string, unknown>;
+  const out = {} as WeeklySchedule;
+  for (const day of WEEKDAY_KEYS) {
+    const raw = obj[day];
+    if (raw === undefined || raw === null) {
+      out[day] = 'flexible';
+    } else if (typeof raw === 'string' && VALID_DAY_SLOTS.has(raw as DaySlotType)) {
+      out[day] = raw as DaySlotType;
+    } else {
+      throw new ValidationError(`Invalid schedule slot for ${day}.`);
+    }
+  }
+  return out;
+}
+
 export function validateGoalPayload(body: Record<string, unknown>): {
   goalText: string;
   trainerInstructions: string;
   exerciseRoutine: string;
   trainerCues: string;
+  weeklySchedule?: WeeklySchedule;
 } {
+  const weeklySchedule = validateWeeklySchedule(body.weeklySchedule);
   return {
     goalText: requireNonEmptyText(body.goalText, 'Goal', 500),
     trainerInstructions: cleanText(body.trainerInstructions ?? '', 'Trainer instructions', 1500),
     exerciseRoutine: cleanText(body.exerciseRoutine ?? '', 'Exercise routine', 1500),
     trainerCues: cleanText(body.trainerCues ?? '', 'Trainer cues', 1500),
+    ...(weeklySchedule ? { weeklySchedule } : {}),
   };
 }
 
